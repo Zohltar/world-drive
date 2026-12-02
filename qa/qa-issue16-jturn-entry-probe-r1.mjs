@@ -135,7 +135,8 @@ function run(id,scenario,frameRate){
     assert.ok([s.heading,s.velocityHeading,s.speed,s.dynamicYawRate,s.absX,s.absZ].every(Number.isFinite),'non-finite chassis state');
     if(i%Math.max(1,Math.round(frameRate/4))===0){
       const physical=sim.diagnostics();
-      samples.push({breakaway:+(physical.breakawayAuthority||0).toFixed(3),t:+sim.time.toFixed(3),heading:+(s.heading*DEG).toFixed(2),
+      samples.push({pitchAccel:+(physical.longitudinalLoadTransferAccel||0).toFixed(3),
+        rollAccel:+(physical.lateralLoadTransferAccel||0).toFixed(3),breakaway:+(physical.breakawayAuthority||0).toFixed(3),t:+sim.time.toFixed(3),heading:+(s.heading*DEG).toFixed(2),
         momentum:+(s.velocityHeading*DEG).toFixed(2),axisSlip:+axisSlip.toFixed(2),
         bodySpeed:+(bodyRelativeLongitudinalSpeed(s)*3.6).toFixed(2),
         speed:+(s.speed*3.6).toFixed(2),yaw:+(s.dynamicYawRate*DEG).toFixed(2),

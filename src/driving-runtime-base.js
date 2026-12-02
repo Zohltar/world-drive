@@ -543,6 +543,7 @@ export function createDrivingRuntime({
       requestedDriveAccel:appliedBodyDriveAccelRaw,requestedBrakeAccel:brakeForce.acceleration,
       longitudinalLoadTransferAccel:appliedBodyDriveAccel+brakeForce.acceleration,
       lateralLoadTransferFromTireForces:true,
+      longitudinalLoadTransferFromTireForces:true,
       handbrake:hand,surfaceId:onPavement?roadMaterial:'dirt',wheelSurfaceIds,
       combinedServiceBrakeControl:combinedBrakeEnabled
     });

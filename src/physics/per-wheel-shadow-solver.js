@@ -431,6 +431,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
   let lastObservedSpeed=null;
   let stateDiscontinuityResets=0;
   let measuredLateralAccel=0;
+  let measuredLongitudinalAccel=0;
   let lastResult={
     authoritative:false,
     shadow:true,
@@ -453,6 +454,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     lastObservedSpeed=null;
     stateDiscontinuityResets=0;
     measuredLateralAccel=0;
+    measuredLongitudinalAccel=0;
     clock.reset();
     lastResult={
       authoritative:false,
@@ -476,6 +478,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     if(vehicleKey!==key){
       wheelState.clear();
       measuredLateralAccel=0;
+      measuredLongitudinalAccel=0;
       vehicleKey=key;
     }
 
@@ -501,18 +504,22 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       finite(input?.requestedBrakeAccel,0);
     const explicitLoadTransferAccel=Number(input?.longitudinalLoadTransferAccel);
     const transferLimit=Math.max(3,Math.abs(finite(vehicle?.longitudinalAccelLimit,9.80665)));
-    const longitudinalLoadTransferAccel=clamp(
-      Number.isFinite(explicitLoadTransferAccel)?explicitLoadTransferAccel:requestedTireForceAccel,
-      -transferLimit,
-      transferLimit
-    );
-    const axleLoads=axleLoadFractions(vehicle,axles,longitudinalLoadTransferAccel);
+    const prescribedLongitudinalAccel=
+      Number.isFinite(explicitLoadTransferAccel)?explicitLoadTransferAccel:requestedTireForceAccel;
     // Limit R4 to ordinary two-axle road cars. Retain existing truck and
     // high-downforce race-car behavior until their separate load models are
     // validated. The same side loads feed both EBD reserve and tire forces.
     const passengerLoadModel=axles.length===2&&
       (vehicle.vehicleClass??'passenger')==='passenger'&&
       !(finite(vehicle.aeroDownforceClA,0)>0);
+    // R5b1: use signed body-Z contact forces, including rear handbrake
+    // and the longitudinal projection of lateral tire forces. A demand
+    // exceeding available friction must not create fictitious pitch.
+    const useMeasuredLongitudinal=passengerLoadModel&&input?.longitudinalLoadTransferFromTireForces===true;
+    const longitudinalLoadTransferAccel=clamp(
+      useMeasuredLongitudinal?measuredLongitudinalAccel:prescribedLongitudinalAccel,
+      -transferLimit,transferLimit);
+    const axleLoads=axleLoadFractions(vehicle,axles,longitudinalLoadTransferAccel);
     // R4b: at high sideslip the bicycle curvature request is not the
     // acceleration actually transmitted by the contact patches. Loading
     // the outside wheels from that request feeds fictitious roll moment
@@ -748,11 +755,14 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
 
     // The next step observes the actual signed net contact-patch force.
     // Do not retain a roll-force estimate across loss of all contacts.
-    if(!wheels.some(w=>w.normalLoadN>0))measuredLateralAccel=0;
-    else if(useMeasuredLateral){
-      const response=1-Math.exp(-step/.055);
+    const supported=wheels.some(w=>w.normalLoadN>0);
+    const response=1-Math.exp(-step/.055);
+    if(supported&&useMeasuredLateral){
       measuredLateralAccel+=(totalForceX/massKg-measuredLateralAccel)*response;
     }else measuredLateralAccel=0;
+    if(supported&&useMeasuredLongitudinal){
+      measuredLongitudinalAccel+=(totalForceZ/massKg-measuredLongitudinalAccel)*response;
+    }else measuredLongitudinalAccel=0;
     lastResult={
       authoritative:false,
       shadow:true,
@@ -764,6 +774,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       bodyVz:body.vz,
       bodySideslipRad:body.sideslipRad,
       longitudinalLoadTransferAccel,
+      longitudinalLoadTransferSource:useMeasuredLongitudinal?'measured-tire-force':'prescribed',
       lateralLoadTransferAccel,
       lateralLoadTransferSource:useMeasuredLateral?'measured-tire-force':'prescribed',
       axleLoads:[...axleLoads],
@@ -789,6 +800,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     if(lastObservedSpeed!==null&&Math.abs(observedSpeed-lastObservedSpeed)>discontinuityThreshold){
       wheelState.clear();
       measuredLateralAccel=0;
+      measuredLongitudinalAccel=0;
       stateDiscontinuityResets++;
     }
 
