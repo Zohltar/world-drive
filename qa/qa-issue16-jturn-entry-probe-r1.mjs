@@ -91,7 +91,8 @@ function buildRuntime(id,scenario){
     vehiclePresentation:presentation,
     vehicleVisuals:{updateBrakeLights(){},headlightLevel:0},
     truckTrailerSystem:truck,
-    roadSurfaceGrip:()=>scenario.grip??1,getVehicleId:()=>id,VEHICLE,
+    roadSurfaceGrip:()=>scenario.grip??1,getRoadSurfaceId:scenario.surface?()=>scenario.surface:undefined,
+    getVehicleId:()=>id,VEHICLE,
     vehicleTopSpeedKmh:()=>VEHICLE.topSpeedKmh||250,
     activeTransmissionProfile:()=>system.active.audio,
     effectiveEngineRedlineRpm:()=>7000,transmissionRedlineSpeedKmh:()=>200,
@@ -187,5 +188,33 @@ for(const id of ids){
       const row=run(id,scenario,frameRate);
       console.log('DRIFT_PROBE '+JSON.stringify(row));
     }
+  }
+}
+
+
+// R5s2: exercise the real runtime with a material callback, not the
+// original synthetic grip-only input. Keep old 180 rows comparable.
+for(const id of ids){
+  for(const frameRate of [60,120,280]){
+    const results=[];
+    for(const surface of ['asphalt-dry','asphalt-wet','gravel','dirt','grass']){
+      const sim=buildRuntime(id,{initialSpeed:60/3.6,surface,
+        steer:()=>0,handbrake:()=>false,accelerate:()=>false,brake:()=>1});
+      let distance=0;
+      for(let i=0;i<frameRate;i++){
+        const s=sim.step(1/frameRate);
+        distance=Math.hypot(s.absX,s.absZ);
+        assert.ok(Number.isFinite(s.speed)&&Number.isFinite(distance));
+      }
+      const diagnostic=sim.diagnostics();
+      assert.equal(diagnostic.roadFriction.roadMaterial,surface);
+      assert.ok(diagnostic.wheels.every(w=>w.surfaceId===surface));
+      results.push({surface,speedKmh:sim.state.speed*3.6,distance,peak:diagnostic.roadFriction.peak});
+    }
+    for(let i=1;i<results.length;i++){
+      assert.ok(results[i].speedKmh>=results[i-1].speedKmh-1e-6,
+        `lower friction stopped faster: ${id} ${frameRate} ${JSON.stringify(results)}`);
+    }
+    console.log('SURFACE_RUNTIME_PROBE '+JSON.stringify({id,frameRate,results}));
   }
 }

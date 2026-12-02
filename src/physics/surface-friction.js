@@ -104,3 +104,32 @@ export function wheelSurfaceIdsForRoad({
     return Math.abs(wheelLateral)<=w?roadSurface:'dirt';
   });
 }
+
+
+// R5s2: aggregate kinematic budgets use the same material catalog as the
+// physical tires. This is a static-load-weighted estimate, not a second
+// tire solver. No multiplication by a separate OSM surface coefficient.
+export function aggregateRoadFriction({vehicle={},contacts=[],wheelSurfaceIds=null,roadSurface='asphalt-dry'}={}){
+  const fallback=surfaceFrictionProfile(roadSurfaceIdForTag(roadSurface));
+  const axles=Array.isArray(vehicle.axles)?vehicle.axles:[];
+  const counts=[];
+  for(const contact of contacts){
+    const index=Number.isInteger(contact?.axleIndex)?contact.axleIndex:(contact?.front?0:1);
+    counts[index]=(counts[index]||0)+1;
+  }
+  let peak=0,slide=0,rolling=0,total=0;
+  for(let i=0;i<contacts.length;i++){
+    const contact=contacts[i];
+    if(contact?.contact===false)continue;
+    const index=Number.isInteger(contact?.axleIndex)?contact.axleIndex:(contact?.front?0:1);
+    const raw=Number(axles[index]?.staticLoadFraction);
+    const share=Number.isFinite(raw)&&raw>=0?raw:1/Math.max(1,counts.filter(Boolean).length);
+    const support=Number(contact?.contactFactor??1);
+    const weight=share/Math.max(1,counts[index]||1)*Math.max(0,Math.min(1,Number.isFinite(support)?support:1));
+    if(weight<=0)continue;
+    const p=surfaceFrictionProfile(contactSurfaceId(contact,roadSurface,wheelSurfaceIds?.[i]));
+    total+=weight;peak+=weight*p.peakScale;slide+=weight*p.slideScale;rolling+=weight*p.rollingResistanceScale;
+  }
+  if(total<=1e-8)return {peak:fallback.peakScale,slide:fallback.slideScale,rolling:fallback.rollingResistanceScale};
+  return {peak:peak/total,slide:slide/total,rolling:rolling/total};
+}

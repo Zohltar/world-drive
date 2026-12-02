@@ -1,4 +1,4 @@
-import { roadSurfaceIdForTag,wheelSurfaceIdsForRoad } from './physics/surface-friction.js';
+import { roadSurfaceIdForTag,wheelSurfaceIdsForRoad,aggregateRoadFriction } from './physics/surface-friction.js';
 import { createPerWheelShadowSolver } from './physics/per-wheel-shadow-solver.js';
 import { effectiveTireFriction, tireProfileForVehicle } from './physics/tire-model.js';
 import { tireForceTrajectoryYawRate, measuredBreakawayAuthority } from './physics/drift-force-coupling.js';
@@ -192,6 +192,7 @@ export function createDrivingRuntime({
 }){
   const physicsShadow=createPerWheelShadowSolver({hz:120,maxSubSteps:8});
   let lastBreakawayAuthority=0;
+  let lastRoadFriction=null;
   let wasAirborne=false;
   let serviceBrakeGripScale=1;
   // The player-validated fixed-bias path is now the only gameplay brake path.
@@ -281,7 +282,20 @@ export function createDrivingRuntime({
     truckTrailerSystem.setBrakeLights(brakeRequested);
     const combination=truckTrailerSystem.longitudinalScales();
     const previousSpeed=speed;
-    const surfaceGrip=onPavement?roadSurfaceGrip():1;
+    const roadMaterial=roadSurfaceIdForTag(getRoadSurfaceId?.());
+    const tireContacts=vehiclePresentation?.wheelContacts||[];
+    const wheelSurfaceIds=wheelSurfaceIdsForRoad({contacts:tireContacts,roadFrame:nr,
+      roadHalfWidth:getRoadSurfaceHalfWidth?.(),roadSurface:roadMaterial,absX,absZ,heading});
+    // Explicit road-material path for ordinary passenger cars only. Older
+    // standalone callers and special classes retain their certified budgets.
+    const useRoadMaterial=onPavement&&typeof getRoadSurfaceId==='function'&&
+      (VEHICLE.vehicleClass??'passenger')==='passenger'&&!(Number(VEHICLE.aeroDownforceClA)>0);
+    const material=useRoadMaterial?aggregateRoadFriction({vehicle:VEHICLE,contacts:tireContacts,wheelSurfaceIds,roadSurface:roadMaterial}):null;
+    const surfaceGrip=onPavement?(material?.peak??roadSurfaceGrip()):1;
+    const steeringSurfaceGrip=material?1:surfaceGrip;
+    const roadSurfaceCapacityScale=material?.peak??1;
+    const handbrakeSurfaceRatio=material?material.slide/Math.max(.05,material.peak):1;
+    lastRoadFriction=material?{...material,roadMaterial,roadSurfaceCapacityScale}:null;
     const isAWD=VEHICLE.drivetrain==='AWD';
     const awdOffroadGripBonus=!onPavement&&isAWD?1.18:1;
     let requestedBodyDriveAccel=0,requestedBrakeAccel=0;
@@ -329,7 +343,7 @@ export function createDrivingRuntime({
       steerInput:steer,
       driveThrottle,
       onPavement,
-      surfaceGrip,
+      surfaceGrip:steeringSurfaceGrip,roadSurfaceCapacityScale,
       awdOffroadGripBonus,
       offroadPeakMu:offroadFrictionModel?.peak,
       rearSlipAmount:0,
@@ -383,7 +397,7 @@ export function createDrivingRuntime({
     accel+=gradeForce.acceleration;
 
     if(Math.abs(speed)>.05){
-      const surfaceDrag=onPavement?Math.max(0,(1-surfaceGrip)*.75):VEHICLE.offroadDrag;
+      const surfaceDrag=onPavement?(material?VEHICLE.rolling*(material.rolling-1):Math.max(0,(1-surfaceGrip)*.75)):VEHICLE.offroadDrag;
       const rollingAndSurface=airborneNow?0:VEHICLE.rolling+surfaceDrag;
       const resist=rollingAndSurface+VEHICLE.aero*speed*speed+combination.rollingResistanceAccel+combination.aeroDragCoeff*speed*speed;
       accel-=Math.sign(speed)*resist;
@@ -399,7 +413,7 @@ export function createDrivingRuntime({
       // Grip R18 — the handbrake acts through the rear axle only. The previous
       // whole-car 8.5 m/s² request double-counted rear lock and could stop a
       // slower-rotating chassis before it crossed 90 degrees.
-      const handbrakeSlidingMuRatio=physicsClamp(Number(VEHICLE.handbrakeSlidingMuRatio??.72)||.72,.65,.90);
+      const handbrakeSlidingMuRatio=physicsClamp(physicsClamp(Number(VEHICLE.handbrakeSlidingMuRatio??.72)||.72,.65,.90)*handbrakeSurfaceRatio,.05,1);
       const handCapacity=handbrakeLongitudinalDecelCapacity({vehicle:VEHICLE,longitudinalMu,slidingMuRatio:handbrakeSlidingMuRatio});
       const handRequest=-Math.sign(speed||gradeForce.acceleration||1)*handCapacity;
       accel+=longitudinalTractionLimit({vehicle:VEHICLE,requestedAccel:handRequest,surfaceMu:longitudinalMu*handbrakeSlidingMuRatio,mode:'handbrake',airborne:false,speedAbs:longitudinalSpeedAbs},dynamicsScratch.handbrake).acceleration;
@@ -495,7 +509,7 @@ export function createDrivingRuntime({
       fallbackSpeed:baseSteeringTravelSpeed,
       active:jTurnLatchedActive
     });
-    const lateralEnvelope=lateralDynamicsEnvelope({vehicle:VEHICLE,speed:steeringTravelSpeed,steerAngle,steerInput:steer,driveThrottle,onPavement,surfaceGrip,awdOffroadGripBonus,offroadPeakMu:offroadFrictionModel?.peak,rearSlipAmount:0,airborne:airborneNow},dynamicsScratch.lateral);
+    const lateralEnvelope=lateralDynamicsEnvelope({vehicle:VEHICLE,speed:steeringTravelSpeed,steerAngle,steerInput:steer,driveThrottle,onPavement,surfaceGrip:steeringSurfaceGrip,roadSurfaceCapacityScale,awdOffroadGripBonus,offroadPeakMu:offroadFrictionModel?.peak,rearSlipAmount:0,airborne:airborneNow},dynamicsScratch.lateral);
     let yawRate=lateralEnvelope.yawRate*truckTrailerSystem.tractorYawScale(speedAbs);
     const drivetrain=lateralEnvelope.drivetrain;
     const powerCorneringLoad=lateralEnvelope.powerCorneringLoad;
@@ -517,15 +531,12 @@ export function createDrivingRuntime({
         appliedPropulsionAccel:appliedBodyDriveAccel,
         propulsionAccel:appliedBodyDriveAccel,serviceBrakeAccel:brakeForce.acceleration,
         surfaceMu:longitudinalMu,throttle:driveThrottle,handbrake:hand,
-        handbrakeSlipState:rearHandbrakeSlipState,sideslipRad:rearTireSideslip,
+        handbrakeSurfaceRatio,handbrakeSlipState:rearHandbrakeSlipState,sideslipRad:rearTireSideslip,
         airborne:airborneNow,vehicle:runtimeVehicle,speedAbs,
         contacts:vehiclePresentation?.wheelContacts||[],previousUsage:wheelGripUsage,dt:gripDt
       },dynamicsScratch.grip);
     }
 
-    const roadMaterial=roadSurfaceIdForTag(getRoadSurfaceId?.());
-    const wheelSurfaceIds=wheelSurfaceIdsForRoad({contacts:vehiclePresentation?.wheelContacts||[],roadFrame:nr,
-      roadHalfWidth:getRoadSurfaceHalfWidth?.(),roadSurface:roadMaterial,absX,absZ,heading});
     const physicalTireForces=physicsShadow.advance(dt,{
       vehicleId:getVehicleId?.()||'unknown',vehicle:runtimeVehicle,contacts:vehiclePresentation?.wheelContacts||[],speed,heading,velocityHeading,
       yawRate:dynamicYawRate,centerSteerAngle:steerAngle,longitudinalAccel,lateralAccel:physicalSignedLatAccel,
@@ -740,6 +751,7 @@ export function createDrivingRuntime({
       ...physicsShadow.diagnostics(),
       serviceBrakeGripScale,
       breakawayAuthority:lastBreakawayAuthority,
+      roadFriction:lastRoadFriction,
       absEnabled:false
     })
   };

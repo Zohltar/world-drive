@@ -51,3 +51,4 @@ await import('./qa-issue16-momentum-recovery-r3.mjs');
 await import('./qa-issue16-wheel-loads-r4.mjs');
 await import('./qa-issue16-breakaway-r5a.mjs');
 await import('./qa-issue16-surface-friction-r5s.mjs');
+await import('./qa-issue16-surface-budget-r5s2.mjs');

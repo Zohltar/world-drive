@@ -470,7 +470,7 @@ export function advanceSteeringRack({current=0,target=0,dt=0,inputSlewRate=0,ret
   return clampDynamics(cur+(tgt-cur)*(1-Math.exp(-stepDt*response)),-1,1);
 }
 
-export function lateralDynamicsEnvelope({vehicle,speed=0,steerAngle=0,steerInput=0,driveThrottle=0,onPavement=true,surfaceGrip=1,awdOffroadGripBonus=1,offroadPeakMu=null,rearSlipAmount=0,airborne=false}={},out=null){
+export function lateralDynamicsEnvelope({vehicle,speed=0,steerAngle=0,steerInput=0,driveThrottle=0,onPavement=true,surfaceGrip=1,roadSurfaceCapacityScale=1,awdOffroadGripBonus=1,offroadPeakMu=null,rearSlipAmount=0,airborne=false}={},out=null){
   const result=out||{};
   const layout=vehicleLayout(vehicle);
   const speedValue=safeNumber(speed,0),speedAbs=Math.abs(speedValue),drivetrain=layout.drivetrain;
@@ -499,7 +499,7 @@ export function lateralDynamicsEnvelope({vehicle,speed=0,steerAngle=0,steerInput
   // m/s^2 branch at 10 m/s created a nonphysical handling discontinuity.
   const offroadLatLimit=effectiveOffroadGrip*GRAVITY;
   const roadLatLimit=Math.max(1,safeNumber(vehicle?.lateralAccelLimit,7));
-  const baseLatLimit=onPavement?roadLatLimit:offroadLatLimit;
+  const baseLatLimit=onPavement?roadLatLimit*clampDynamics(safeNumber(roadSurfaceCapacityScale,1),.05,1):offroadLatLimit;
   const aeroEnabled=!airborne&&safeNumber(vehicle?.aeroDownforceClA,0)>0&&speedAbs>.25;
   const aero=aeroEnabled
     ?aerodynamicLoadForLayout(layout,vehicle,speedAbs,false,result.aero||(result.aero={}))
@@ -531,14 +531,14 @@ function fallbackWheelMeta(index){
   };
 }
 
-export function estimateWheelGripUsage({requestedLatAccel,signedLatAccel,latLimit,longitudinalAccel,propulsionAccel=null,serviceBrakeAccel=null,surfaceMu=1,throttle,handbrake,handbrakeSlipState=null,sideslipRad=0,airborne,vehicle,speedAbs=null,dt,contacts=[],previousUsage=[]}={},out=null){
+export function estimateWheelGripUsage({requestedLatAccel,signedLatAccel,latLimit,longitudinalAccel,propulsionAccel=null,serviceBrakeAccel=null,surfaceMu=1,throttle,handbrake,handbrakeSurfaceRatio=1,handbrakeSlipState=null,sideslipRad=0,airborne,vehicle,speedAbs=null,dt,contacts=[],previousUsage=[]}={},out=null){
   const result=out||{};
   const layout=vehicleLayout(vehicle),count=Math.max(4,contacts.length||0);
   const lateralDemand=latLimit>0?Math.max(0,requestedLatAccel/latLimit):0;
   const tireSpeed=Math.max(0,safeNumber(speedAbs,50));
   const rearHandbrakeSlip=airborne?0:clampDynamics(safeNumber(handbrakeSlipState,handbrake?1:0),0,1);
   // Sliding tires operate below peak/static mu. Configurable per vehicle.
-  const handbrakeSlidingMuRatio=clampDynamics(safeNumber(vehicle?.handbrakeSlidingMuRatio,.72),.65,.90);
+  const handbrakeSlidingMuRatio=clampDynamics(clampDynamics(safeNumber(vehicle?.handbrakeSlidingMuRatio,.72),.65,.90)*safeNumber(handbrakeSurfaceRatio,1),.05,1);
   const handbrakeSideslip=Math.min(Math.PI*.5,Math.abs(safeNumber(sideslipRad,0)));
   const aeroEnabled=!airborne&&safeNumber(vehicle?.aeroDownforceClA,0)>0&&tireSpeed>.25;
   const aero=aeroEnabled
