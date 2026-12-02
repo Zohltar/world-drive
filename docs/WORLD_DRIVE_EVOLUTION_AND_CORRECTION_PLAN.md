@@ -77,7 +77,8 @@ Before coding, be able to answer:
 **Block 9 — AI-assisted 3D asset authoring and selective GLB modernization:** **PLANNED / DEFERRED — pilot-first, no wholesale asset replacement**  
 **Block 10 — Mobile browser driving controls:** **ABANDONED / NOT PLANNED (2026-09-13) — experiment stopped by user; no mobile-control candidate runtime was integrated**  
 **Block 11 — Circuit presets / closed-loop authored track routes:** **DONE/CERTIFIED — Laguna Seca HUMAN PASS (2026-09-14); Nordschleife performance HUMAN PASS (2026-09-15); no-ABS runtime and continuous guard rails HUMAN PASS (2026-09-16); integrated `dev` checkpoint `568f557a051832559fa1f3166350cc338a399ee1`, exact-head Dev Integration `35054930198` PASS**
-**Active correction block:** **NONE — Issue #12 R4 and Block 8 R24 are certified on `dev`. No active correction candidate is open.**
+**Block 12 — Multicore Runtime Optimization:** **ACTIVE / O1 diagnostic baseline candidate** — user-approved 2026-12-02; candidate `candidate/block12-multicore-o1` based on certified dev `d33df395d4533584d52da1f17ac7b7ee828a37b1`, Dev Integration `36927628492` PASS. See [Block 12 plan](WORLD_DRIVE_BLOCK12_MULTICORE_OPTIMIZATION.md). No runtime changes in O1. Next: exact-head candidate QA, then human baseline capture before O2.
+**Active correction block:** **Block 12 O1 — candidate only; Issue #12 R4 and Block 8 R24 remain certified.**
 **Stable `main`:** `ad893a9d078df4a3d24d81b929bb2905a8bc57e1` — tag `v21.33`; must remain untouched without explicit user approval.
 **Previous rollback/reference:** `b74e7377eaaf2b128eb893c547f4c2da3d14bbea` — tag `v21.32`.
 
@@ -102,7 +103,7 @@ Block 8 R24 is **DONE/CERTIFIED**.
 - The stable routing facade and R7 routing architecture remain preserved.
 - `main` remains `ad893a9d078df4a3d24d81b929bb2905a8bc57e1` / `v21.33`; do not move it without explicit user approval.
 
-**Exact next action:** verify the docs-only `dev` checkpoint with exact-head Dev Integration. After that, Block 8 is fully closed and the next feature block may be selected. Do not move `main`.
+**Block 8 closure:** docs-only `dev` checkpoint `d33df395d4533584d52da1f17ac7b7ee828a37b1` passed exact-head Dev Integration `36927628492`. Block 12 O1 is the next user-approved block. Do not move `main`.
 
 ## Block 5A certified checkpoint
 
