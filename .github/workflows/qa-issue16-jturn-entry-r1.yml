@@ -1,0 +1,19 @@
+name: Issue 16 J-turn entry diagnostic
+on:
+  push:
+    branches: [candidate/issue16-jturn-entry-r1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node qa/qa-issue16-jturn-entry-probe-r1.mjs
