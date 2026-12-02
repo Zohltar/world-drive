@@ -428,6 +428,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
   let lastInput=null;
   let lastObservedSpeed=null;
   let stateDiscontinuityResets=0;
+  let measuredLateralAccel=0;
   let lastResult={
     authoritative:false,
     shadow:true,
@@ -449,6 +450,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     lastInput=null;
     lastObservedSpeed=null;
     stateDiscontinuityResets=0;
+    measuredLateralAccel=0;
     clock.reset();
     lastResult={
       authoritative:false,
@@ -471,6 +473,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     const key=String(input?.vehicleId||vehicle?.id||'unknown');
     if(vehicleKey!==key){
       wheelState.clear();
+      measuredLateralAccel=0;
       vehicleKey=key;
     }
 
@@ -505,11 +508,21 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     // Limit R4 to ordinary two-axle road cars. Retain existing truck and
     // high-downforce race-car behavior until their separate load models are
     // validated. The same side loads feed both EBD reserve and tire forces.
-    const passengerSideLoads=axles.length===2&&
+    const passengerLoadModel=axles.length===2&&
       (vehicle.vehicleClass??'passenger')==='passenger'&&
-      !(finite(vehicle.aeroDownforceClA,0)>0)
+      !(finite(vehicle.aeroDownforceClA,0)>0);
+    // R4b: at high sideslip the bicycle curvature request is not the
+    // acceleration actually transmitted by the contact patches. Loading
+    // the outside wheels from that request feeds fictitious roll moment
+    // into the tire solver. Use the previous fixed-step measured lateral
+    // force, filtered for an approximate sprung-mass response. The delay
+    // also avoids an algebraic force/load loop. Explicit prescribed loads
+    // remain available to direct standalone force/geometry probes.
+    const useMeasuredLateral=passengerLoadModel&&input?.lateralLoadTransferFromTireForces===true;
+    const lateralLoadTransferAccel=useMeasuredLateral?measuredLateralAccel:finite(input?.lateralAccel);
+    const passengerSideLoads=passengerLoadModel
       ?passengerAxleSideLoads({vehicle,axles,axleLoads,massKg,
-        lateralAccel:input?.lateralAccel,cgHeight})
+        lateralAccel:lateralLoadTransferAccel,cgHeight})
       :null;
     const counts=contactCounts(contacts,axles.length);
     const tire=tireProfileForVehicle(key,vehicle);
@@ -728,6 +741,13 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       }));
     }
 
+    // The next step observes the actual signed net contact-patch force.
+    // Do not retain a roll-force estimate across loss of all contacts.
+    if(!wheels.some(w=>w.normalLoadN>0))measuredLateralAccel=0;
+    else if(useMeasuredLateral){
+      const response=1-Math.exp(-step/.055);
+      measuredLateralAccel+=(totalForceX/massKg-measuredLateralAccel)*response;
+    }else measuredLateralAccel=0;
     lastResult={
       authoritative:false,
       shadow:true,
@@ -739,6 +759,8 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       bodyVz:body.vz,
       bodySideslipRad:body.sideslipRad,
       longitudinalLoadTransferAccel,
+      lateralLoadTransferAccel,
+      lateralLoadTransferSource:useMeasuredLateral?'measured-tire-force':'prescribed',
       axleLoads:[...axleLoads],
       centerSteerAngle:finite(input?.centerSteerAngle),
       ackermann:{...geometry},
@@ -761,6 +783,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
 
     if(lastObservedSpeed!==null&&Math.abs(observedSpeed-lastObservedSpeed)>discontinuityThreshold){
       wheelState.clear();
+      measuredLateralAccel=0;
       stateDiscontinuityResets++;
     }
 

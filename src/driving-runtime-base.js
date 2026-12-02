@@ -525,6 +525,7 @@ export function createDrivingRuntime({
       yawRate:dynamicYawRate,centerSteerAngle:steerAngle,longitudinalAccel,lateralAccel:physicalSignedLatAccel,
       requestedDriveAccel:appliedBodyDriveAccelRaw,requestedBrakeAccel:brakeForce.acceleration,
       longitudinalLoadTransferAccel:appliedBodyDriveAccel+brakeForce.acceleration,
+      lateralLoadTransferFromTireForces:true,
       handbrake:hand,surfaceId:onPavement?'asphalt-dry':'dirt',
       combinedServiceBrakeControl:combinedBrakeEnabled
     });

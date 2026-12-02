@@ -63,3 +63,52 @@ for(const id of ids){
   close((side[frontIndex].left-side[frontIndex].right)*axles[frontIndex].trackWidth*.5,.7*massKg*3*h);
 }
 console.log('ISSUE 16 R4: four-wheel load conservation, roll/pitch moment, mirroring and no-contact PASS');
+
+// R4b: a requested lateral acceleration with straight, free-rolling tires
+// cannot produce actual weight transfer. A steered tire force can; the next
+// fixed step observes it, irrespective of the requested curvature sign.
+{
+  const vehicle=createVehicleSystem({initialId:'wrx'}).physics;
+  const massKg=vehicle.massKg;
+  const contacts=vehicle.axles.flatMap((a,i)=>['left','right'].map(side=>({
+    axleIndex:i,front:i===0,side,localX:(side==='left'?-1:1)*a.trackWidth/2,
+    localZ:a.positionM,contact:true,contactFactor:1
+  })));
+  const solver=createPerWheelShadowSolver({hz:120});
+  const dt=1/120;
+  const args={vehicleId:'wrx',vehicle,contacts,speed:16,heading:0,velocityHeading:0,
+    yawRate:0,centerSteerAngle:0,lateralAccel:8,longitudinalLoadTransferAccel:0,
+    requestedDriveAccel:0,requestedBrakeAccel:0,surfaceId:'asphalt-dry',
+    lateralLoadTransferFromTireForces:true};
+  let r=solver.advance(dt,args);
+  assert.equal(r.lateralLoadTransferSource,'measured-tire-force');
+  close(r.lateralLoadTransferAccel,0);
+  close(r.predictedAccelX,0);
+  const steered={...args,centerSteerAngle:.2,lateralAccel:-8};
+  r=solver.advance(dt,steered);
+  close(r.lateralLoadTransferAccel,0);
+  assert.ok(r.predictedAccelX>0);
+  const expected=r.predictedAccelX*(1-Math.exp(-dt/.055));
+  r=solver.advance(dt,steered);
+  close(r.lateralLoadTransferAccel,expected);
+  const roll=sum(vehicle.axles.map((a,i)=>{
+    const l=r.wheels.find(w=>w.axleIndex===i&&w.side==='left').normalLoadN;
+    const right=r.wheels.find(w=>w.axleIndex===i&&w.side==='right').normalLoadN;
+    return (l-right)*a.trackWidth*.5;
+  }));
+  close(roll,massKg*expected*vehicle.cgHeight);
+  solver.reset();
+  r=solver.advance(dt,args);
+  close(r.lateralLoadTransferAccel,0);
+  // Hard speed discontinuity also clears the delayed force state.
+  solver.advance(dt,steered);
+  r=solver.advance(dt,{...args,speed:30});
+  close(r.lateralLoadTransferAccel,0);
+  solver.advance(dt,{...steered,speed:30});
+  const airborne={...args,speed:30,contacts:contacts.map(c=>({...c,contact:false,contactFactor:0}))};
+  r=solver.advance(dt,airborne);
+  assert.ok(r.wheels.every(w=>w.normalLoadN===0));
+  r=solver.advance(dt,{...args,speed:30});
+  close(r.lateralLoadTransferAccel,0);
+}
+console.log('ISSUE 16 R4b: measured lateral load feedback, response and reset PASS');
