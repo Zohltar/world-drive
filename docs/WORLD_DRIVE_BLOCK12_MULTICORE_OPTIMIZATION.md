@@ -1,6 +1,6 @@
 # Block 12 — Multicore Runtime Optimization
 
-Status: ACTIVE — O1 diagnostic baseline candidate, not certified.
+Status: ACTIVE — O2 first runtime candidate; O1 automation PASS, human baseline pending.
 Opened 2026-12-02 by user approval. Base dev: d33df395d4533584d52da1f17ac7b7ee828a37b1; Dev Integration 36927628492 PASS.
 Stable main V21.33: ad893a9d078df4a3d24d81b929bb2905a8bc57e1 — never move without explicit approval.
 
@@ -47,3 +47,10 @@ rAF intervals are display-scheduled frame pacing, NOT direct GPU execution time 
 1. Focused deterministic Node QA and exact-head Dev Integration on candidate.
 2. Diagnostic human baseline capture on existing certified runtime; record environment and representative repeatable data (at least Manic and Nordschleife before O2).
 3. Preserve baseline JSON locally or sanitized in docs; review evidence and prioritize O2. Do not call O1 complete solely because unit tests are green.
+
+## O2 first optimization candidate
+O1 reference commit `99ed4dcc2c5b2ebf6026a2098a5228ebcec9d97c`, Dev Integration run `46929732445` PASS. User explicitly requested coding O2 before the human baseline, so retain O1 for paired tests and do not declare it human-certified. The existing candidate/PR #15 is retained for continuity.
+
+O2 replaces overlapping P9.13 geometry refresh chains with one sequential runner and a Set of live chunk entries. Pending entries coalesce across invalidations; completed entries become dirty again on the next revision. Selection occurs after the existing commit-window wait, with a guard recheck, route generation and exact chunk identity checks. Pruning removes pending entries; reset/destroy cancels the runner and stale continuations. No tile, terrain, road-aware tessellation, physics, texture, or quality policy is changed. The historical r8GeometryRefresh diagnostic path now comes from real queue state, not geometry-identity polling; monitorIntervalMs=0 and new counters distinguish coalesced/rebuilt/discarded/failed work. A completion with failures is not a successful refresh. Issue #2 remains watch-only.
+
+Permanent QA uses real Three geometry with mocked tile I/O and controlled idle scheduling. Required: exact-head Dev Integration and the R8/Issue #9 gates; then paired O1/O2 human runs with Photo ON on Manic and Nordschleife, and a Yungas road clearance check. No merge until human PASS. O3 is not implemented.
