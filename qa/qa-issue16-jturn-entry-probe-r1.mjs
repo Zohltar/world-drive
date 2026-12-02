@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import {travelAxisSideslip,bodyRelativeLongitudinalSpeed} from '../src/physics/momentum-direction.js';
 import {createDrivingRuntime} from '../src/driving-runtime-base.js';
 import {createVehicleSystem} from '../src/vehicles/vehicle-system.js';
 import {
@@ -59,8 +61,8 @@ function buildRuntime(id,scenario){
   const dollar=key=>{if(!dummyEls.has(key))dummyEls.set(key,{textContent:''});return dummyEls.get(key);};
   const car={position:{x:0,y:0,z:0},rotation:{set(){}}};
   const controls=action=>{
-    if(action==='steerLeft')return scenario.steer(time,state);
-    if(action==='steerRight')return false;
+    if(action==='steerLeft')return Number(scenario.steer(time,state))>0;
+    if(action==='steerRight')return Number(scenario.steer(time,state))<0;
     if(action==='handbrake')return scenario.handbrake(time,state);
     if(action==='accelerate')return scenario.accelerate(time,state);
     if(action==='brake'||action==='clutch')return false;
@@ -84,12 +86,12 @@ function buildRuntime(id,scenario){
     autopilotControl:()=>({throttle:0,turn:0,hand:false}),
     keyboardActionDown:controls,
     gamepadState:{connected:false,throttle:0,brake:0,steer:0,hand:false,clutch:false},
-    updateTransmission:(dt,input)=>input,
-    getServiceBrakeInput:()=>0,
+    updateTransmission:(dt,input)=>scenario.drive?.(time,state)??input,
+    getServiceBrakeInput:()=>scenario.brake?.(time,state)??0,
     vehiclePresentation:presentation,
     vehicleVisuals:{updateBrakeLights(){},headlightLevel:0},
     truckTrailerSystem:truck,
-    roadSurfaceGrip:()=>1,getVehicleId:()=>id,VEHICLE,
+    roadSurfaceGrip:()=>scenario.grip??1,getVehicleId:()=>id,VEHICLE,
     vehicleTopSpeedKmh:()=>VEHICLE.topSpeedKmh||250,
     activeTransmissionProfile:()=>system.active.audio,
     effectiveEngineRedlineRpm:()=>7000,transmissionRedlineSpeedKmh:()=>200,
@@ -116,14 +118,27 @@ function wrappedDelta(h){return Math.atan2(Math.sin(h),Math.cos(h));}
 function run(id,scenario,frameRate){
   const sim=buildRuntime(id,scenario);
   const dt=1/frameRate;
-  let maxHeading=0,maxSlip=0;
+  let maxHeading=0,maxSlip=0,maxAxisSlip=0,firstSlip15=null,firstSlip30=null,peakYaw=0;
+  const samples=[];
   const milestones={};
   let reversalCount=0,lastYawSign=0;
   for(let i=0;i<Math.ceil(scenario.duration/dt);i++){
     const s=sim.step(dt);
     const hd=Math.abs(s.heading)*DEG;
     const slip=Math.abs(wrappedDelta(s.velocityHeading-s.heading))*DEG;
+    const axisSlip=travelAxisSideslip(s)*DEG;
     maxHeading=Math.max(maxHeading,hd);maxSlip=Math.max(maxSlip,slip);
+    maxAxisSlip=Math.max(maxAxisSlip,axisSlip);peakYaw=Math.max(peakYaw,Math.abs(s.dynamicYawRate)*DEG);
+    if(firstSlip15===null&&axisSlip>=15)firstSlip15=sim.time;
+    if(firstSlip30===null&&axisSlip>=30)firstSlip30=sim.time;
+    assert.ok([s.heading,s.velocityHeading,s.speed,s.dynamicYawRate,s.absX,s.absZ].every(Number.isFinite),'non-finite chassis state');
+    if(i%Math.max(1,Math.round(frameRate/4))===0){
+      samples.push({t:+sim.time.toFixed(3),heading:+(s.heading*DEG).toFixed(2),
+        momentum:+(s.velocityHeading*DEG).toFixed(2),axisSlip:+axisSlip.toFixed(2),
+        bodySpeed:+(bodyRelativeLongitudinalSpeed(s)*3.6).toFixed(2),
+        speed:+(s.speed*3.6).toFixed(2),yaw:+(s.dynamicYawRate*DEG).toFixed(2),
+        steer:+(s.currentSteerAngle*DEG).toFixed(2),frontSlip:+s.frontSlipAmount.toFixed(3),rearSlip:+s.rearSlipAmount.toFixed(3)});
+    }
     const ys=Math.sign(s.dynamicYawRate);
     if(lastYawSign&&ys&&ys!==lastYawSign)reversalCount++;
     if(ys)lastYawSign=ys;
@@ -136,24 +151,40 @@ function run(id,scenario,frameRate){
   return {
     id,frameRate,scenario:scenario.name,maxHeading:+maxHeading.toFixed(1),maxSlip:+maxSlip.toFixed(1),
     finalSpeedKmh:+(s.speed*3.6).toFixed(1),finalYawDegS:+(s.dynamicYawRate*DEG).toFixed(1),
-    finalSlip:+Math.abs(wrappedDelta(s.velocityHeading-s.heading)*DEG).toFixed(1),reversalCount,milestones
+    finalSlip:+Math.abs(wrappedDelta(s.velocityHeading-s.heading)*DEG).toFixed(1),
+    peakAxisSlipDeg:+maxAxisSlip.toFixed(2),finalAxisSlipDeg:+(travelAxisSideslip(s)*DEG).toFixed(2),
+    firstSlip15,firstSlip30,peakYawDegS:+peakYaw.toFixed(2),reversalCount,milestones,samples
   };
 }
 
 
-// Diagnostic, not an acceptance gate: report breakaway and rotation at the
-// production aggregate grip cadence. Flat-road, coasting reverse, full rack input.
-// Transmission and wheel contact I/O are mocked by the existing R20 harness.
+// Diagnostic matrix: no arbitrary acceptance threshold for drift magnitude.
+// Full runtime base with real tire models; synthetic flat road and contacts,
+// idealized signed drive command, keyboard rack input, no browser/transmission UI.
 const ids=['id4','i3_2017','wrx','civic','sonata','countach_80'];
+const scenarios=[
+  ...[25,30,36].map(kmh=>({name:'JTURN_COAST_'+kmh,initialSpeed:-kmh/3.6,duration:3,
+    steer:t=>t>=.25&&t<1.65,handbrake:()=>false,accelerate:()=>false})),
+  {name:'JTURN_REVERSE_POWER',initialSpeed:-10,duration:3,steer:t=>t>=.25&&t<1.65,
+    handbrake:()=>false,accelerate:()=>false,drive:t=>t<.8?-1:0},
+  {name:'JTURN_LOW_GRIP',initialSpeed:-10,duration:3,grip:.65,steer:t=>t>=.25&&t<1.65,
+    handbrake:()=>false,accelerate:()=>false},
+  {name:'HANDBRAKE_RELEASE',initialSpeed:60/3.6,duration:4,steer:t=>t>=.25&&t<1.3?1:t>=1.3&&t<1.8?-1:0,
+    handbrake:t=>t>=.35&&t<.8,accelerate:()=>false},
+  {name:'HANDBRAKE_POWER_EXIT',initialSpeed:60/3.6,duration:4,steer:t=>t>=.25&&t<1.3?1:t>=1.3&&t<1.8?-1:0,
+    handbrake:t=>t>=.35&&t<.8,accelerate:t=>t>=.8},
+  {name:'POWER_OVERSTEER',initialSpeed:40/3.6,duration:4,steer:t=>t>=.25&&t<1.5?1:t>=1.5&&t<2?-1:0,
+    handbrake:()=>false,accelerate:t=>t>=.25&&t<1.5},
+  {name:'LIFT_OFF',initialSpeed:60/3.6,duration:4,steer:t=>t>=.25&&t<1.5?1:0,
+    handbrake:()=>false,accelerate:t=>t<.7},
+  {name:'NORMAL_CORNER_CONTROL',initialSpeed:30/3.6,duration:3,steer:t=>t>=.25&&t<1,
+    handbrake:()=>false,accelerate:()=>false}
+];
 for(const id of ids){
-  const v=createVehicleSystem({initialId:id}).physics;
-  const cap=Number(v.reverseTopSpeedKmh)>0?Number(v.reverseTopSpeedKmh):36;
-  for(const kmh of [Math.min(43.2,cap),cap]){
+  for(const scenario of scenarios){
     for(const frameRate of [60,120,280]){
-      const scenario={name:'JTURN_'+kmh.toFixed(1)+'KPH',initialSpeed:-kmh/3.6,duration:4,
-        steer:t=>t>=.25,handbrake:()=>false,accelerate:()=>false};
       const row=run(id,scenario,frameRate);
-      console.log('JTURN_ENTRY_PROBE '+JSON.stringify({capKmh:cap,...row}));
+      console.log('DRIFT_PROBE '+JSON.stringify(row));
     }
   }
 }
