@@ -47,3 +47,4 @@ await import('./DEV_INTEGRATION_AUDIT_BASE.mjs');
 await import('./qa-block8-biome-chunk-context-r6.mjs');
 await import('./qa-block12-benchmark-o1.mjs');
 await import('./qa-block12-imagery-o2.mjs');
+await import('./qa-issue16-momentum-recovery-r3.mjs');

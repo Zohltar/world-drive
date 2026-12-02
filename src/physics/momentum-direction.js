@@ -122,8 +122,13 @@ export function advanceMomentumDirection({
   if(!Number.isFinite(next)||shouldCanonicalizeMomentumHeading({speedAbs:vAbs}))next=h;
 
   const trajectoryRearSlip=Math.max(0,finite(rearSlipAmount)-finite(frontSlipAmount)*.45);
+  // Issue 16 R3: the aggregate axle slip channels can recover as steering
+  // is released even while the chassis retains large lateral velocity.
+  // Never treat that situation as the low-speed rolling/no-slip regime:
+  // its unbounded heading follow can rotate real momentum by tens of degrees.
+  const actualSideslip=travelAxisSideslip({heading:h,velocityHeading:next});
   const lowSpeedNoSlip=
-    !airborne&&vAbs<8.5&&finite(forceCoupledSlide)<.18&&
+    !airborne&&vAbs<8.5&&actualSideslip<.14&&finite(forceCoupledSlide)<.18&&
     finite(frontSlipAmount)<.16&&finite(rearSlipAmount)<.16;
   const target=bodyRelativeMomentumTargetHeading({speed:v,heading:h,velocityHeading:next});
 
@@ -143,7 +148,7 @@ export function advanceMomentumDirection({
   }
 
   const forceDominatedDrift=
-    !airborne&&vAbs>4&&
+    !airborne&&(vAbs>4||(vAbs>1.25&&actualSideslip>=.14))&&
     (finite(driftPhysicalAuthority)>.12||finite(driftKinematicScale,1)<.88);
 
   if(forceDominatedDrift){

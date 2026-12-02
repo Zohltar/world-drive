@@ -5,6 +5,7 @@ on:
     branches:
       - dev
       - candidate/block12-multicore-o1
+      - candidate/issue16-jturn-entry-r1
       - road/v21.31
       - traffic/v21.31
       - grip/v21.31

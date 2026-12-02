@@ -89,7 +89,7 @@ assert.ok(Math.abs(dynamics.limitMomentumHeadingDelta({attemptedDelta:2,speedAbs
 let seed=0x21b4cafe;
 const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
 const range=(a,b)=>a+(b-a)*rnd();
-let maxError=0;
+let maxError=0,changedCases=0;
 for(let i=0;i<25000;i++){
   const speed=range(-40,65);
   const args={
@@ -114,6 +114,19 @@ for(let i=0;i<25000;i++){
   };
   const expected=legacyAdvance(args);
   const actual=momentum.advanceMomentumDirection(args);
+  // R3 deliberately changes recovery only where true lateral momentum
+  // contradicts the old low-speed/no-slip shortcut or the 4 m/s cutoff.
+  // Keep historical equivalence for every other state.
+  const initial=(!Number.isFinite(args.velocityHeading)||legacyCanonical(args))?args.heading:args.velocityHeading;
+  const beta=momentum.travelAxisSideslip({heading:args.heading,velocityHeading:initial});
+  const oldLock=!args.airborne&&args.speedAbs<8.5&&args.forceCoupledSlide<.18&&args.frontSlipAmount<.16&&args.rearSlipAmount<.16;
+  const extendedForce=!args.airborne&&args.speedAbs>1.25&&args.speedAbs<=4&&(args.driftPhysicalAuthority>.12||args.driftKinematicScale<.88);
+  if(beta>=.14&&(oldLock||extendedForce)){
+    changedCases++;
+    assert.ok(Math.abs(actual-initial)<=args.trajectoryLateralCapacityAccel/Math.max(1.25,args.speedAbs)*args.dt+1e-10,
+      'R3 lateral momentum change exceeded tire acceleration budget');
+    continue;
+  }
   const error=Math.abs(actual-expected);
   maxError=Math.max(maxError,error);
   assert.ok(error<2e-12,`momentum equivalence drift at sample ${i}: ${error}`);
@@ -135,4 +148,4 @@ assert.match(dynBase,/export \{limitMomentumHeadingDelta\} from '\.\/momentum-di
 assert.doesNotMatch(main,/\blimitMomentumHeadingDelta\b/,'main still injects momentum-direction physics authority');
 assert.match(base,/velocityHeading=advanceMomentumDirection\(\{/,'runtime does not delegate state evolution to momentum owner');
 
-console.log('CLEANUP B4 MOMENTUM-DIRECTION QA: PASS',{samples:25000,maxError});
+console.log('CLEANUP B4 MOMENTUM-DIRECTION QA: PASS',{samples:25000,changedCases,maxError});
