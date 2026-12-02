@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   driftForceSideslipGate,
-  driftTireForceAuthority
+  driftTireForceAuthority,measuredBreakawayAuthority
 } from '../src/physics/drift-force-coupling.js';
 import {driftKinematicCoupling} from '../src/driving-runtime-base.js';
+import {advanceMomentumDirection} from '../src/physics/momentum-direction.js';
 
 const DEG=Math.PI/180;
 
@@ -44,7 +45,7 @@ assert.equal(drift.forceDominated,true,'real drift must remain force dominated')
 // Cleanup B4 moved trajectory/momentum switching into its single physical owner.
 const momentum=fs.readFileSync('src/physics/momentum-direction.js','utf8');
 assert.ok(
-  momentum.includes('(finite(driftPhysicalAuthority)>.12||finite(driftKinematicScale,1)<.88)'),
+  momentum.includes('(baseAuthority>.12||finite(driftKinematicScale,1)<.88)'),
   'momentum owner drift switch must depend on gated drift authority, not tire saturation alone'
 );
 assert.ok(
@@ -52,4 +53,25 @@ assert.ok(
   'legacy saturation-only drift switch must be removed'
 );
 
+// R5a uses separate evidence-gated additional authority. High utilization
+// without rear-first breakaway, actual rear lock or reverse front saturation
+// must still be rejected at any road speed. Keep the original numerical gates.
+for(const speedAbs of [15,25,40,60]){
+  for(const steerAngle of [.04,.12,.28]){
+    const front=[{front:true,normalLoadN:4500,slipAngle:.14,utilization:1.5},
+      {front:true,normalLoadN:2200,slipAngle:.15,utilization:1.7}];
+    const rear=[{front:false,normalLoadN:3500,slipAngle:.03,utilization:.65},
+      {front:false,normalLoadN:2000,slipAngle:.04,utilization:1.2}];
+    const authority=measuredBreakawayAuthority({wheels:[...front,...rear],speedAbs,
+      bodyLongitudinalSpeed:speedAbs,steerAngle});
+    assert.equal(authority,0,'forward front-dominated saturation is not breakaway evidence');
+    const a={speed:speedAbs,heading:2.5*DEG,velocityHeading:0,dt:1/120,
+      forceCoupledSlide:.82,driftPhysicalAuthority:gentle.authority,
+      driftKinematicScale:gentle.kinematicScale,trajectoryLateralCapacityAccel:8,
+      physicalTrajectoryYawRate:-.4};
+    assert.equal(advanceMomentumDirection(a),advanceMomentumDirection({...a,
+      baseDriftPhysicalAuthority:gentle.authority,breakawayAuthority:authority}));
+    assert.ok(advanceMomentumDirection(a)>0,'normal correction must follow steering, not opposing drift curvature');
+  }
+}
 console.log('GRIP R11 HIGH-SPEED TRAJECTORY QA: PASS', {gentle,edge,drift});
