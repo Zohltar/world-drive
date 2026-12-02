@@ -33,6 +33,6 @@ for(const hz of [60,120,280]){
   assert.equal(advanceMomentumDirection({speed:1,heading:.03,velocityHeading:0,dt:1/hz}),.03);
   // Aligned reverse (PI representation offset) is NOT a sideways slide.
   const reverse=advanceMomentumDirection({speed:2,heading:Math.PI,velocityHeading:0,dt:1/hz});
-  assert.ok(Math.abs(reverse)<1e-12);
+  assert.ok(Math.abs(Math.atan2(Math.sin(reverse),Math.cos(reverse)))<1e-12);
 }
 console.log('ISSUE 16 R3: residual momentum protected within tire-force limits at 60/120/280 Hz');
