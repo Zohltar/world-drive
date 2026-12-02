@@ -212,6 +212,28 @@ function contactCounts(contacts,axleCount){
   return counts;
 }
 
+// Issue 16 R4: distribute the total lateral roll moment across the two
+// passenger-car axles. Transfer is an amount moved FROM the inside TO the
+// outside wheel, not the difference between the two wheel loads.
+// At full support: (Fleft-Fright)*track/2 = axle roll moment.
+// The static mass split is a neutral estimate when actual roll stiffness data
+// are unavailable. An explicit frontRollStiffnessFraction can refine it later.
+export function passengerAxleSideLoads({
+  vehicle={},axles=[],axleLoads=[],massKg=1500,lateralAccel=0,cgHeight=.52
+}={}){
+  const frontIndex=axles[0]?.positionM>=axles[1]?.positionM?0:1;
+  const frontShare=clamp(finite(vehicle.frontRollStiffnessFraction,
+    finite(axles[frontIndex]?.staticLoadFraction,.5)),0,1);
+  const rollMoment=massKg*finite(lateralAccel)*Math.max(0,finite(cgHeight,.52));
+  return axles.map((axle,i)=>{
+    const total=massKg*G*Math.max(0,finite(axleLoads[i],0));
+    const share=i===frontIndex?frontShare:1-frontShare;
+    const track=Math.max(.5,finite(axle.trackWidth,1.55));
+    const transfer=clamp(rollMoment*share/track,-total*.5,total*.5);
+    return {left:total*.5+transfer,right:total*.5-transfer};
+  });
+}
+
 function wheelNormalLoad({
   contact,
   axle,
@@ -220,7 +242,8 @@ function wheelNormalLoad({
   counts,
   massKg,
   lateralAccel,
-  cgHeight
+  cgHeight,
+  passengerSideLoads=null
 }){
   if(contact?.contact===false)return 0;
   const axleFraction=Math.max(0,axleLoads[axleIndex]||0);
@@ -232,7 +255,8 @@ function wheelNormalLoad({
   const sideFraction=side==='left'?(1+lateralTransfer)*.5:(1-lateralTransfer)*.5;
   const sideCount=Math.max(1,counts[axleIndex]?.[side]||0);
   const support=clamp(finite(contact?.contactFactor,1),0,1);
-  return Math.max(0,axleNormal*sideFraction/sideCount*support);
+  const sideNormal=passengerSideLoads?.[axleIndex]?.[side]??axleNormal*sideFraction;
+  return Math.max(0,sideNormal/sideCount*support);
 }
 
 function wheelShare(axle,key,count){
@@ -478,6 +502,15 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       transferLimit
     );
     const axleLoads=axleLoadFractions(vehicle,axles,longitudinalLoadTransferAccel);
+    // Limit R4 to ordinary two-axle road cars. Retain existing truck and
+    // high-downforce race-car behavior until their separate load models are
+    // validated. The same side loads feed both EBD reserve and tire forces.
+    const passengerSideLoads=axles.length===2&&
+      (vehicle.vehicleClass??'passenger')==='passenger'&&
+      !(finite(vehicle.aeroDownforceClA,0)>0)
+      ?passengerAxleSideLoads({vehicle,axles,axleLoads,massKg,
+        lateralAccel:input?.lateralAccel,cgHeight})
+      :null;
     const counts=contactCounts(contacts,axles.length);
     const tire=tireProfileForVehicle(key,vehicle);
     const geometry=ackermannSteeringAngles({
@@ -528,7 +561,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
           counts,
           massKg,
           lateralAccel:input?.lateralAccel,
-          cgHeight
+          cgHeight,passengerSideLoads
         });
         if(normalLoadN<=1)continue;
 
@@ -589,7 +622,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
         counts,
         massKg,
         lateralAccel:input?.lateralAccel,
-        cgHeight
+        cgHeight,passengerSideLoads
       });
 
       let state=wheelState.get(index);
