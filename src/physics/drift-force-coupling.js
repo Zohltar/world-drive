@@ -62,3 +62,49 @@ export function blendDriftForce(legacyValue=0,physicalValue=0,authority=0){
   const t=clamp01(authority);
   return finite(legacyValue,0)+(finite(physicalValue,0)-finite(legacyValue,0))*t;
 }
+
+
+// Issue 16 R5a — early handoff requires measured contact-patch breakaway,
+// rather than waiting for the chassis to already be sideways. This is a
+// blend weight, never a synthetic yaw impulse. The road-car pilot excludes
+// service braking (existing ABS/no-ABS contract), unsupported axles and
+// ordinary forward front-dominated understeer.
+export function measuredBreakawayAuthority({
+  wheels=[],peakSlipAngleRad=.12,speedAbs=0,bodyLongitudinalSpeed=0,
+  steerAngle=0,handbrake=false,airborne=false,onPavement=true,
+  serviceBrake=false,enabled=true
+}={}){
+  if(!enabled||airborne||!onPavement||serviceBrake)return 0;
+  const speedGate=smoothstep01((Math.abs(finite(speedAbs))-3.5)/3);
+  const steerGate=smoothstep01((Math.abs(finite(steerAngle))-.08)/.20);
+  if(speedGate<=0||steerGate<=0)return 0;
+  const peak=Math.max(.025,finite(peakSlipAngleRad,.12));
+  let frontLoad=0,rearLoad=0,frontBreak=0,rearBreak=0,rearLock=0,frontLateral=0;
+  for(const wheel of wheels){
+    const load=Math.max(0,finite(wheel?.normalLoadN));
+    if(load<=1)continue;
+    const angle=Math.abs(finite(wheel.slipAngle))/peak;
+    const lateral=smoothstep01((angle-.55)/.65);
+    const saturation=smoothstep01((finite(wheel.utilization)-.85)/.65);
+    const slip=lateral*saturation;
+    if(wheel.front){
+      frontLoad+=load;frontBreak+=load*slip;frontLateral+=load*lateral;
+    }else{
+      rearLoad+=load;rearBreak+=load*slip;
+      rearLock+=load*(wheel.locked?1:0);
+    }
+  }
+  if(frontLoad<=1||rearLoad<=1)return 0;
+  frontBreak/=frontLoad;rearBreak/=rearLoad;
+  rearLock/=rearLoad;frontLateral/=frontLoad;
+  // Rear-first lateral saturation can create oversteer; forward front-only
+  // saturation must not be reinterpreted as a request to spin.
+  const rearFirst=smoothstep01((rearBreak-frontBreak-.08)/.55);
+  // Reverse front axle saturation is a different stability geometry. Permit
+  // physical force authority at the onset, not only above a preset J-turn
+  // velocity or a pre-existing large body sideslip.
+  const reverse=smoothstep01((-finite(bodyLongitudinalSpeed)-3.5)/2.5)*frontBreak;
+  // Measured rear lock with lateral front demand, not a button-edge shortcut.
+  const locked=handbrake?rearLock*frontLateral:0;
+  return clamp01(speedGate*steerGate*Math.max(rearFirst,reverse,locked));
+}

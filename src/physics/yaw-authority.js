@@ -91,7 +91,7 @@ export function advanceYawAuthority({
   speedAbs=0,speed=0,steeringTravelSpeed=0,handbrake=false,
   currentSideslip=0,frictionYawAccel=0,rearLateralForceLoss=0,
   physicalTireYawAccel=NaN,targetFrontSlip=0,targetRearSlip=0,
-  frontLateralForceScale=1,rearLateralForceScale=1
+  frontLateralForceScale=1,rearLateralForceScale=1,breakawayAuthority=0
 }={}){
   const conditioned=conditionBicycleYawTarget({
     yawRate,jTurnLatchedActive,requestedLatAccel,latLimit,frontSlipAmount,rearSlipAmount,
@@ -106,10 +106,14 @@ export function advanceYawAuthority({
     sideslipRad:currentSideslip,
     forceCoupledSlide
   });
-  const driftPhysicalAuthority=airborne?0:driftTireForceAuthority({
+  const baseDriftPhysicalAuthority=airborne?0:driftTireForceAuthority({
     sideslipRad:currentSideslip,
     forceCoupledSlide
   });
+  const measuredAuthority=airborne?0:clamp(Number(breakawayAuthority)||0,0,1);
+  const driftPhysicalAuthority=Math.max(baseDriftPhysicalAuthority,measuredAuthority);
+  const additionalAuthority=baseDriftPhysicalAuthority<1
+    ?Math.max(0,(driftPhysicalAuthority-baseDriftPhysicalAuthority)/(1-baseDriftPhysicalAuthority)):0;
   const physicalYaw=Number.isFinite(Number(physicalTireYawAccel))?Number(physicalTireYawAccel):friction;
   const currentDynamic=Number(dynamicYawRate)||0;
   const step=Math.max(0,Number(dt)||0);
@@ -119,7 +123,7 @@ export function advanceYawAuthority({
       :1;
   const yawGripResponseScale=airborne
     ?0
-    :driftKinematicScale*(1-.85*driftPhysicalAuthority);
+    :driftKinematicScale*(1-.85*driftPhysicalAuthority)*(1-additionalAuthority);
   let fallbackYawAccel=useLegacyDriftAssist
     ?gripLossFallbackYawAcceleration({
       frictionYawAccel:friction,
@@ -162,6 +166,7 @@ export function advanceYawAuthority({
     fourWheelSlide:conditioned.fourWheelSlide,
     frictionYawLoss,forceCoupledSlide,driftKinematicScale,driftPhysicalAuthority,
     physicalTireYawAccel:physicalYaw,yawReleaseBoost,yawGripResponseScale,
+    baseDriftPhysicalAuthority,breakawayAuthority:measuredAuthority,additionalAuthority,
     fallbackYawAccel,authoritativeYawAccel
   };
 }

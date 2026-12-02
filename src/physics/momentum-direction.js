@@ -111,7 +111,8 @@ export function advanceMomentumDirection({
   airborne=false,frontSlipAmount=0,rearSlipAmount=0,forceCoupledSlide=0,
   frictionTrajectoryLoss=0,offroadMomentumYawRate=0,onPavement=true,
   driftPhysicalAuthority=0,driftKinematicScale=1,useLegacyDriftAssist=true,
-  netLateralAccel=0,physicalTrajectoryYawRate=0,trajectoryLateralCapacityAccel=0
+  netLateralAccel=0,physicalTrajectoryYawRate=0,trajectoryLateralCapacityAccel=0,
+  baseDriftPhysicalAuthority=driftPhysicalAuthority,breakawayAuthority=0
 }={}){
   const h=finite(heading);
   const v=finite(speed);
@@ -132,7 +133,10 @@ export function advanceMomentumDirection({
     finite(frontSlipAmount)<.16&&finite(rearSlipAmount)<.16;
   const target=bodyRelativeMomentumTargetHeading({speed:v,heading:h,velocityHeading:next});
 
-  if(lowSpeedNoSlip){
+  const earlyAuthority=airborne?0:clamp(finite(breakawayAuthority),0,1);
+  const baseAuthority=clamp(finite(baseDriftPhysicalAuthority),0,1);
+  const additionalAuthority=baseAuthority<1?Math.max(0,(earlyAuthority-baseAuthority)/(1-baseAuthority)):0;
+  if(lowSpeedNoSlip&&additionalAuthority<=0){
     if(vAbs<2.5)next=target;
     else{
       const lowSpeedLockT=1-clamp((vAbs-2.5)/6.0,0,1);
@@ -149,7 +153,7 @@ export function advanceMomentumDirection({
 
   const forceDominatedDrift=
     !airborne&&(vAbs>4||(vAbs>1.25&&actualSideslip>=.14))&&
-    (finite(driftPhysicalAuthority)>.12||finite(driftKinematicScale,1)<.88);
+    (baseAuthority>.12||finite(driftKinematicScale,1)<.88);
 
   if(forceDominatedDrift){
     const signedSpeedForCurvature=Math.abs(v)>.5?v:Math.sign(v||1)*.5;
@@ -158,7 +162,7 @@ export function advanceMomentumDirection({
       ?blendDriftForce(
         legacyForceTrajectoryYawRate,
         finite(physicalTrajectoryYawRate),
-        finite(driftPhysicalAuthority)
+        baseAuthority
       )
       :finite(physicalTrajectoryYawRate);
     attemptedTrajectoryDelta+=forceTrajectoryYawRate*step;
@@ -169,6 +173,13 @@ export function advanceMomentumDirection({
     attemptedTrajectoryDelta+=momentumAngleDelta(target,next)*(1-Math.exp(-step*velocityFollowRate));
   }
 
+  // Keep the old high-slip path intact, but progressively replace the
+  // low-slip alignment impulse with the measured force curvature when
+  // contact-patch evidence warrants an earlier handoff.
+  if(additionalAuthority>0){
+    attemptedTrajectoryDelta=blendDriftForce(attemptedTrajectoryDelta,
+      finite(physicalTrajectoryYawRate)*step,additionalAuthority);
+  }
   next+=limitMomentumHeadingDelta({
     attemptedDelta:attemptedTrajectoryDelta,
     speedAbs:vAbs,

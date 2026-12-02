@@ -1,6 +1,6 @@
 import { createPerWheelShadowSolver } from './physics/per-wheel-shadow-solver.js';
 import { effectiveTireFriction, tireProfileForVehicle } from './physics/tire-model.js';
-import { tireForceTrajectoryYawRate } from './physics/drift-force-coupling.js';
+import { tireForceTrajectoryYawRate, measuredBreakawayAuthority } from './physics/drift-force-coupling.js';
 import {
   serviceBrakeAcceleration,
   combinedBrakeForceAllocation,
@@ -189,6 +189,7 @@ export function createDrivingRuntime({
   MINIMAP_INTERVAL,GRIP_SOLVER_INTERVAL,WORLD_STREAMING_INTERVAL,
 }){
   const physicsShadow=createPerWheelShadowSolver({hz:120,maxSubSteps:8});
+  let lastBreakawayAuthority=0;
   let wasAirborne=false;
   let serviceBrakeGripScale=1;
   // The player-validated fixed-bias path is now the only gameplay brake path.
@@ -621,6 +622,17 @@ export function createDrivingRuntime({
       accelX:physicalTireForces?.predictedAccelX,
       accelZ:physicalTireForces?.predictedAccelZ
     });
+    // Road-car pilot: actual measured saturation/lock before body sideslip
+    // reaches the old drift gate. Service brakes and special classes remain
+    // on their separately certified paths.
+    lastBreakawayAuthority=measuredBreakawayAuthority({
+      wheels:physicalTireForces?.wheels||[],
+      peakSlipAngleRad:tireProfileForVehicle(getVehicleId?.()||'unknown',VEHICLE)?.peakSlipAngleRad,
+      speedAbs,bodyLongitudinalSpeed,steerAngle,handbrake:hand,
+      airborne:airborneNow,onPavement,serviceBrake:serviceBrakeInput>.04,
+      enabled:(VEHICLE.vehicleClass??'passenger')==='passenger'&&
+        !(Number(VEHICLE.aeroDownforceClA)>0)&&useLegacyDriftAssist
+    });
     const yawResponse=yawResponseRate({vehicle:VEHICLE,speedAbs,airborne:airborneNow});
     const yawAuthority=advanceYawAuthority({
       yawRate,dynamicYawRate,dt,yawResponse,
@@ -628,7 +640,8 @@ export function createDrivingRuntime({
       airborne:airborneNow,useLegacyDriftAssist,drivetrain,powerCorneringLoad,steer,
       powerOversteerYaw:VEHICLE.powerOversteerYaw,speedAbs,speed,steeringTravelSpeed,handbrake:hand,
       currentSideslip,frictionYawAccel,rearLateralForceLoss,physicalTireYawAccel,
-      targetFrontSlip,targetRearSlip,frontLateralForceScale,rearLateralForceScale
+      targetFrontSlip,targetRearSlip,frontLateralForceScale,rearLateralForceScale,
+      breakawayAuthority:lastBreakawayAuthority
     });
     yawRate=yawAuthority.yawRate;
     dynamicYawRate=yawAuthority.dynamicYawRate;
@@ -663,6 +676,8 @@ export function createDrivingRuntime({
       frictionTrajectoryLoss:frictionYawLoss,
       offroadMomentumYawRate:offroadSlipForce.momentumYawRate,
       onPavement,driftPhysicalAuthority,driftKinematicScale,useLegacyDriftAssist,
+      baseDriftPhysicalAuthority:yawAuthority.baseDriftPhysicalAuthority,
+      breakawayAuthority:lastBreakawayAuthority,
       netLateralAccel,physicalTrajectoryYawRate,
       trajectoryLateralCapacityAccel:rawTrajectoryLateralCapacityAccel
     });
@@ -719,6 +734,7 @@ export function createDrivingRuntime({
     physicsShadowDiagnostics:()=>({
       ...physicsShadow.diagnostics(),
       serviceBrakeGripScale,
+      breakawayAuthority:lastBreakawayAuthority,
       absEnabled:false
     })
   };
