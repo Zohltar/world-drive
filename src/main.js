@@ -2349,6 +2349,8 @@ drivingRuntime=createDrivingRuntime({
   vehicleVisuals,
   truckTrailerSystem,
   roadSurfaceGrip,
+  getRoadSurfaceId:()=>activeRoadMeta.surface,
+  getRoadSurfaceHalfWidth:()=>activeRoadCoreHalfWidth()??safeRoadWidth()/2,
   getVehicleId:()=>vehicleSystem.activeId,
   VEHICLE,
   vehicleTopSpeedKmh,

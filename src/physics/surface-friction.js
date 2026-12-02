@@ -70,3 +70,37 @@ export function surfaceFrictionScales(id='asphalt-dry'){
     rollingResistance:profile.rollingResistanceScale
   };
 }
+
+
+// R5s: road metadata describes material, not weather. Unknown tags retain
+// the legacy dry-asphalt fallback; do not infer wetness from imagery.
+export function roadSurfaceIdForTag(tag){
+  const key=String(tag??'').trim().toLowerCase();
+  if(Object.hasOwn(SURFACE_FRICTION_PROFILES,key))return key;
+  if(key==='compacted'||key==='fine_gravel'||key.includes('gravel')||key==='pebblestone')return 'gravel';
+  if(['unpaved','ground','earth','mud','sand'].includes(key))return 'dirt';
+  if(['cobblestone','sett','paving_stones','unhewn_cobblestone'].includes(key))return 'asphalt-poor';
+  return 'asphalt-dry';
+}
+
+export function contactSurfaceId(contact,roadSurface='asphalt-dry',override){
+  return roadSurfaceIdForTag(override??contact?.surfaceId??roadSurface);
+}
+
+// Local road tangent approximation; no additional terrain/route queries.
+// An unclassified shoulder uses dirt provisionally, not inferred gravel.
+export function wheelSurfaceIdsForRoad({
+  contacts=[],roadFrame,roadHalfWidth,roadSurface='asphalt-dry',
+  absX=0,absZ=0,heading=0
+}={}){
+  const w=Number(roadHalfWidth);
+  const px=Number(roadFrame?.px),pz=Number(roadFrame?.pz),angle=Number(roadFrame?.angle);
+  if(!Number.isFinite(w)||w<=0||!Number.isFinite(px)||!Number.isFinite(pz)||!Number.isFinite(angle))return null;
+  const lateral=(absX-px)*Math.cos(angle)-(absZ-pz)*Math.sin(angle);
+  const relative=heading-angle,c=Math.cos(relative),s=Math.sin(relative);
+  return contacts.map(contact=>{
+    if(contact?.surfaceId)return contactSurfaceId(contact,roadSurface);
+    const wheelLateral=lateral+(Number(contact?.localX)||0)*c+(Number(contact?.localZ)||0)*s;
+    return Math.abs(wheelLateral)<=w?roadSurface:'dirt';
+  });
+}

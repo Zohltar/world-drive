@@ -50,3 +50,4 @@ await import('./qa-block12-imagery-o2.mjs');
 await import('./qa-issue16-momentum-recovery-r3.mjs');
 await import('./qa-issue16-wheel-loads-r4.mjs');
 await import('./qa-issue16-breakaway-r5a.mjs');
+await import('./qa-issue16-surface-friction-r5s.mjs');

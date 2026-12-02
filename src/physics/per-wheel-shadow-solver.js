@@ -4,6 +4,7 @@ import {
   resolveTireForces,
   tireProfileForVehicle
 } from './tire-model.js';
+import { contactSurfaceId } from './surface-friction.js';
 import { ackermannSteeringAngles } from './steering-geometry.js';
 import { regulateAbsWheelOmega, lockedTireGroundForce } from './braking-tire-control.js';
 
@@ -402,6 +403,7 @@ function serializableWheel(wheel){
     localZ:wheel.localZ,
     steerAngle:wheel.steerAngle,
     normalLoadN:wheel.normalLoadN,
+    surfaceId:wheel.surfaceId,
     longitudinalSpeed:wheel.longitudinalSpeed,
     lateralSpeed:wheel.lateralSpeed,
     wheelOmega:wheel.wheelOmega,
@@ -547,7 +549,8 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       Math.abs(brakeForceN)>.01
     ){
       const axleReserveN=Array.from({length:axles.length},()=>0);
-      for(const contact of contacts){
+      for(let contactIndex=0;contactIndex<contacts.length;contactIndex++){
+        const contact=contacts[contactIndex];
         const axleIndex=clamp(
           Math.trunc(finite(contact?.axleIndex,contact?.front?0:Math.min(1,axles.length-1))),
           0,
@@ -583,7 +586,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
         // that is genuinely still available to service braking this step.
         const rollingForce=tireForceAtOmega({
           tire,
-          surfaceId,
+          surfaceId:contactSurfaceId(contact,surfaceId,input?.wheelSurfaceIds?.[contactIndex]),
           normalLoadN,
           patch,
           omega:patch.longitudinal/Math.max(.05,tire.rollingRadiusM),
@@ -676,11 +679,12 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
         handbrakeTorqueNm=-rollingSign*normalLoadN*Math.max(.75,tire.peakMu)*tire.rollingRadiusM*hardwareScale;
       }
 
+      const wheelSurfaceId=contactSurfaceId(contact,surfaceId,input?.wheelSurfaceIds?.[index]);
       const integrated=integrateWheelOmegaStable({
         state,
         step,
         tire,
-        surfaceId,
+        surfaceId:wheelSurfaceId,
         normalLoadN,
         patch,
         steerAngle,
@@ -732,6 +736,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
         localZ,
         steerAngle,
         normalLoadN,
+        surfaceId:wheelSurfaceId,
         longitudinalSpeed:patch.longitudinal,
         lateralSpeed:patch.lateral,
         wheelOmega:state.omega,

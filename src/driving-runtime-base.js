@@ -1,3 +1,4 @@
+import { roadSurfaceIdForTag,wheelSurfaceIdsForRoad } from './physics/surface-friction.js';
 import { createPerWheelShadowSolver } from './physics/per-wheel-shadow-solver.js';
 import { effectiveTireFriction, tireProfileForVehicle } from './physics/tire-model.js';
 import { tireForceTrajectoryYawRate, measuredBreakawayAuthority } from './physics/drift-force-coupling.js';
@@ -177,6 +178,7 @@ export function createDrivingRuntime({
   getState,setState,getFlags,getRouteLength,getWorldOffset,nearestRouteForVehicle,
   autopilotControl,keyboardActionDown,gamepadState,updateTransmission,getServiceBrakeInput,
   vehiclePresentation,vehicleVisuals,truckTrailerSystem,roadSurfaceGrip,getVehicleId,
+  getRoadSurfaceId,getRoadSurfaceHalfWidth,
   VEHICLE,vehicleTopSpeedKmh,activeTransmissionProfile,effectiveEngineRedlineRpm,
   transmissionRedlineSpeedKmh,vehicleReverseLimitMps,physicsClamp,
   longitudinalTractionLimit,computeGradeAcceleration,physicsRoadFrameScratch,
@@ -521,13 +523,16 @@ export function createDrivingRuntime({
       },dynamicsScratch.grip);
     }
 
+    const roadMaterial=roadSurfaceIdForTag(getRoadSurfaceId?.());
+    const wheelSurfaceIds=wheelSurfaceIdsForRoad({contacts:vehiclePresentation?.wheelContacts||[],roadFrame:nr,
+      roadHalfWidth:getRoadSurfaceHalfWidth?.(),roadSurface:roadMaterial,absX,absZ,heading});
     const physicalTireForces=physicsShadow.advance(dt,{
       vehicleId:getVehicleId?.()||'unknown',vehicle:runtimeVehicle,contacts:vehiclePresentation?.wheelContacts||[],speed,heading,velocityHeading,
       yawRate:dynamicYawRate,centerSteerAngle:steerAngle,longitudinalAccel,lateralAccel:physicalSignedLatAccel,
       requestedDriveAccel:appliedBodyDriveAccelRaw,requestedBrakeAccel:brakeForce.acceleration,
       longitudinalLoadTransferAccel:appliedBodyDriveAccel+brakeForce.acceleration,
       lateralLoadTransferFromTireForces:true,
-      handbrake:hand,surfaceId:onPavement?'asphalt-dry':'dirt',
+      handbrake:hand,surfaceId:onPavement?roadMaterial:'dirt',wheelSurfaceIds,
       combinedServiceBrakeControl:combinedBrakeEnabled
     });
 
