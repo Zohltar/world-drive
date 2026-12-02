@@ -81,6 +81,15 @@ export function createImageryService({
   let priorityOnlyMosaics=0;
   let coverageMosaics=0;
 
+  // Block 12 O2: one pending entry per live chunk. Geometry sampling remains
+  // synchronous at commit time, so a queued entry always sees the newest terrain.
+  const refreshPending=new Set();
+  let refreshRunning=false,refreshTimer=null;
+  let refreshRevision=0,refreshRuns=0,refreshTotal=0,refreshCompleted=0;
+  let refreshDiscarded=0,refreshFailed=0,refreshCoalesced=0,refreshRebuilt=0;
+  let refreshStartedAt=null,refreshCompletedAt=null,refreshDuration=0,refreshMaxDuration=0;
+  let refreshReason=null,refreshOutcome=null;
+
   function setStatus(text){
     if(statusEl)statusEl.textContent=text;
   }
@@ -217,6 +226,7 @@ export function createImageryService({
 
   function disposeChunk(entry){
     if(!entry)return;
+    if(refreshPending.delete(entry)){refreshDiscarded++;settleGeometryRefresh();}
     entry.mesh?.parent?.remove?.(entry.mesh);
     entry.mesh?.geometry?.dispose?.();
     const material=entry.mesh?.material;
@@ -537,21 +547,97 @@ export function createImageryService({
     entry.geometryDirty=false;
   }
 
-  function invalidateGeometry(){
-    const pending=[...chunks.values()];
-    let index=0;
+  function settleGeometryRefresh(outcome=null){
+    if(refreshPending.size||refreshStartedAt===null||refreshCompletedAt!==null)return;
+    refreshCompletedAt=performance.now();
+    refreshDuration=refreshCompletedAt-refreshStartedAt;
+    refreshMaxDuration=Math.max(refreshMaxDuration,refreshDuration);
+    refreshOutcome=outcome||(refreshFailed?'failed':'complete');
+  }
+
+  function scheduleGeometryRefresh(){
+    if(refreshRunning||!refreshPending.size||destroyed)return;
+    refreshRunning=true;
     const jobGeneration=generation;
     const step=async()=>{
-      if(jobGeneration!==generation||destroyed)return;
-      const entry=pending[index++];
-      if(!entry)return;
-      await waitForCommitWindow();
-      if(jobGeneration!==generation||destroyed)return;
-      refreshEntryGeometry(entry);
-      realignEntry(entry);
-      if(index<pending.length)setTimeout(step,0);
+      refreshTimer=null;
+      try{
+        await waitForCommitWindow();
+        if(jobGeneration!==generation||destroyed)return;
+        // Select only after the wait: invalidations may coalesce and chunks
+        // may have been removed or replaced while this runner was idle.
+        const entry=refreshPending.values().next().value;
+        if(!entry)return;
+        // Respect a commit guard extended while awaiting idle.
+        if(performance.now()<commitGuardUntil)return;
+        refreshPending.delete(entry);
+        if(chunks.get(entry.spec.key)!==entry||entry.mesh?.parent!==chunkGroup){
+          refreshDiscarded++;
+        }else{
+          try{
+            refreshEntryGeometry(entry);
+            realignEntry(entry);
+            refreshCompleted++;
+            refreshRebuilt++;
+          }catch(error){
+            refreshFailed++;
+            console.warn('Satellite geometry refresh failed',entry.spec.key,error);
+          }
+        }
+      }finally{
+        // A reset may have launched a new runner while this one was awaiting.
+        if(jobGeneration===generation&&!destroyed){
+          refreshRunning=false;
+          settleGeometryRefresh();
+          scheduleGeometryRefresh();
+        }
+      }
     };
-    if(pending.length)setTimeout(step,0);
+    refreshTimer=setTimeout(step,0);
+  }
+
+  function invalidateGeometry(reason='terrain-commit'){
+    if(destroyed)return;
+    refreshRevision++;
+    refreshRuns++;
+    refreshTotal=chunks.size;
+    refreshCompleted=refreshDiscarded=refreshFailed=0;
+    refreshStartedAt=performance.now();
+    refreshCompletedAt=null;
+    refreshDuration=0;
+    refreshReason=String(reason||'terrain-commit');
+    refreshOutcome=null;
+    for(const entry of chunks.values()){
+      if(refreshPending.has(entry))refreshCoalesced++;
+      refreshPending.add(entry);
+      entry.geometryDirty=true;
+    }
+    settleGeometryRefresh();
+    scheduleGeometryRefresh();
+  }
+
+  function cancelGeometryRefresh(){
+    if(refreshTimer!==null)clearTimeout(refreshTimer);
+    refreshTimer=null;
+    refreshRunning=false;
+    refreshDiscarded+=refreshPending.size;
+    refreshPending.clear();
+    settleGeometryRefresh('cancelled');
+  }
+
+  function geometryRefreshDiagnostics(){
+    const round=value=>value===null?null:Number(value.toFixed(3));
+    return {
+      generation:refreshRevision,runs:refreshRuns,
+      active:refreshPending.size>0,activeJobs:refreshPending.size?1:0,
+      totalChunks:refreshTotal,completedChunks:refreshCompleted,
+      pendingChunks:refreshPending.size,discardedChunks:refreshDiscarded,failedChunks:refreshFailed,
+      lastStartedAt:round(refreshStartedAt),lastCompletedAt:round(refreshCompletedAt),
+      lastDurationMs:round(refreshDuration),maxDurationMs:round(refreshMaxDuration),
+      lastReason:refreshReason,monitorIntervalMs:0,
+      mode:'coalesced-live-chunks',outcome:refreshOutcome,
+      coalescedChunks:refreshCoalesced,rebuiltChunks:refreshRebuilt
+    };
   }
 
   function deferCommits(ms=500){
@@ -577,6 +663,7 @@ export function createImageryService({
 
   function reset(){
     generation++;
+    cancelGeometryRefresh();
     clearVisibleChunks();
     lastCenter={x:Infinity,z:Infinity};
     lastCoverageCenter={x:Infinity,z:Infinity};
@@ -619,13 +706,15 @@ export function createImageryService({
       coverageMosaics,
       queued:queue.length,
       activeBuilds,
-      commitGuardMs:Math.max(0,commitGuardUntil-performance.now())
+      commitGuardMs:Math.max(0,commitGuardUntil-performance.now()),
+      r8GeometryRefresh:geometryRefreshDiagnostics()
     }),
     reset,
     toggle,
     destroy(){
       destroyed=true;
       generation++;
+      cancelGeometryRefresh();
       clearVisibleChunks();
       chunkGroup.parent?.remove?.(chunkGroup);
     }

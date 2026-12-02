@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dev
+      - candidate/block12-multicore-o1
       - road/v21.31
       - traffic/v21.31
       - grip/v21.31

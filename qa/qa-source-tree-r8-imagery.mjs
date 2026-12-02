@@ -28,13 +28,15 @@ assert.match(main,/from '\.\/imagery\.js'/,
 assert.doesNotMatch(main,/imagery\/imagery-p913\.js/,
   'main runtime must not bypass the root imagery owner');
 
-// Preserve the historical P9.13 runtime engine byte-for-byte in responsibility:
-// chunk ownership, commit guard, sequential geometry invalidation and quality policy.
+// Preserve P9.13 ownership, commit guard and quality policy. O2 explicitly
+// replaces independent sequential chains with one coalesced sequential runner.
 assert.match(implementation,/chunkGroup\.name='satellite-terrain-chunks'/);
 assert.match(implementation,/texture\.generateMipmaps=false/);
 assert.match(implementation,/function invalidateGeometry\s*\(/);
 assert.match(implementation,/await waitForCommitWindow\(\);/);
-assert.match(implementation,/if\(index<pending\.length\)setTimeout\(step,0\);/);
+assert.match(implementation,/const refreshPending=new Set\(\);/);
+assert.match(implementation,/refreshTimer=setTimeout\(step,0\);/);
+assert.match(implementation,/chunks\.get\(entry\.spec\.key\)!==entry/);
 
 const contractFiles=[
   'qa/qa-streaming-p913-transitions.mjs',
