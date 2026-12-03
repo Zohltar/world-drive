@@ -54,7 +54,7 @@ function flatFrame(state){return {y:0,pitch:0,roll:0,angle:0,px:state.absX,pz:st
 function buildRuntime(id,scenario){
   const system=createVehicleSystem({initialId:id});
   const VEHICLE=system.physics;
-  let state=initialState(scenario.initialSpeed);
+  let state={...initialState(scenario.initialSpeed),...scenario.initialState};
   let time=0;
   const contacts=contactsFor(id);
   const dummyEls=new Map();
@@ -119,12 +119,13 @@ function wrappedDelta(h){return Math.atan2(Math.sin(h),Math.cos(h));}
 function run(id,scenario,frameRate){
   const sim=buildRuntime(id,scenario);
   const dt=1/frameRate;
-  let maxHeading=0,maxSlip=0,maxAxisSlip=0,firstSlip15=null,firstSlip30=null,peakYaw=0;
+  let maxHeading=0,maxSlip=0,maxAxisSlip=0,firstSlip15=null,firstSlip30=null,peakYaw=0,minSteer=Infinity,maxSteer=-Infinity,peakRecovery=0;
   const samples=[];
   const milestones={};
   let reversalCount=0,lastYawSign=0;
   for(let i=0;i<Math.ceil(scenario.duration/dt);i++){
     const s=sim.step(dt);
+    minSteer=Math.min(minSteer,s.currentSteerAngle*DEG);maxSteer=Math.max(maxSteer,s.currentSteerAngle*DEG);
     const hd=Math.abs(s.heading)*DEG;
     const slip=Math.abs(wrappedDelta(s.velocityHeading-s.heading))*DEG;
     const axisSlip=travelAxisSideslip(s)*DEG;
@@ -135,8 +136,9 @@ function run(id,scenario,frameRate){
     assert.ok([s.heading,s.velocityHeading,s.speed,s.dynamicYawRate,s.absX,s.absZ].every(Number.isFinite),'non-finite chassis state');
     if(i%Math.max(1,Math.round(frameRate/4))===0){
       const physical=sim.diagnostics();
+      peakRecovery=Math.max(peakRecovery,physical.recoveryAuthority||0);
       samples.push({pitchAccel:+(physical.longitudinalLoadTransferAccel||0).toFixed(3),
-        rollAccel:+(physical.lateralLoadTransferAccel||0).toFixed(3),breakaway:+(physical.breakawayAuthority||0).toFixed(3),t:+sim.time.toFixed(3),heading:+(s.heading*DEG).toFixed(2),
+        recovery:+(physical.recoveryAuthority||0).toFixed(3),rollAccel:+(physical.lateralLoadTransferAccel||0).toFixed(3),breakaway:+(physical.breakawayAuthority||0).toFixed(3),t:+sim.time.toFixed(3),heading:+(s.heading*DEG).toFixed(2),
         momentum:+(s.velocityHeading*DEG).toFixed(2),axisSlip:+axisSlip.toFixed(2),
         bodySpeed:+(bodyRelativeLongitudinalSpeed(s)*3.6).toFixed(2),
         speed:+(s.speed*3.6).toFixed(2),yaw:+(s.dynamicYawRate*DEG).toFixed(2),
@@ -156,7 +158,7 @@ function run(id,scenario,frameRate){
     finalSpeedKmh:+(s.speed*3.6).toFixed(1),finalYawDegS:+(s.dynamicYawRate*DEG).toFixed(1),
     finalSlip:+Math.abs(wrappedDelta(s.velocityHeading-s.heading)*DEG).toFixed(1),
     peakAxisSlipDeg:+maxAxisSlip.toFixed(2),finalAxisSlipDeg:+(travelAxisSideslip(s)*DEG).toFixed(2),
-    firstSlip15,firstSlip30,peakYawDegS:+peakYaw.toFixed(2),reversalCount,milestones,samples
+    firstSlip15,firstSlip30,minSteerDeg:minSteer,maxSteerDeg:maxSteer,sampledPeakRecovery:peakRecovery,peakYawDegS:+peakYaw.toFixed(2),reversalCount,milestones,samples
   };
 }
 
@@ -217,5 +219,22 @@ for(const id of ids){
         `lower friction stopped faster: ${id} ${frameRate} ${JSON.stringify(results)}`);
     }
     console.log('SURFACE_RUNTIME_PROBE '+JSON.stringify({id,frameRate,results}));
+  }
+}
+
+
+// Controlled initial 20-degree slide on dry asphalt, actual rack and tire
+// forces. Mirror and sustain countersteer; assert the rack really responds.
+// These diagnostic cases compare recovery, not absolute real-world targets.
+for(const id of ids)for(const frameRate of [60,120,280]){
+  for(const sign of [1,-1]){
+    const scenario={name:'COUNTERSTEER_RECOVERY_'+sign,initialSpeed:50/3.6,duration:3,
+      initialState:{heading:sign*20/DEG,velocityHeading:0,dynamicYawRate:sign*.62},
+      surface:'asphalt-dry',steer:t=>t<.65?-sign:0,
+      handbrake:()=>false,accelerate:()=>false};
+    const row=run(id,scenario,frameRate);
+    assert.ok(sign>0?row.minSteerDeg<-5:row.maxSteerDeg>5,'countersteer never reached opposite lock');
+    assert.ok(row.finalAxisSlipDeg>=0&&row.finalAxisSlipDeg<=90.000001);
+    console.log('RECOVERY_RUNTIME_PROBE '+JSON.stringify(row));
   }
 }

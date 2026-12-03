@@ -1,7 +1,7 @@
 import { roadSurfaceIdForTag,wheelSurfaceIdsForRoad,aggregateRoadFriction } from './physics/surface-friction.js';
 import { createPerWheelShadowSolver } from './physics/per-wheel-shadow-solver.js';
 import { effectiveTireFriction, tireProfileForVehicle } from './physics/tire-model.js';
-import { tireForceTrajectoryYawRate, measuredBreakawayAuthority } from './physics/drift-force-coupling.js';
+import { tireForceTrajectoryYawRate, measuredBreakawayAuthority, advanceDriftRecoveryAuthority } from './physics/drift-force-coupling.js';
 import {
   serviceBrakeAcceleration,
   combinedBrakeForceAllocation,
@@ -192,6 +192,7 @@ export function createDrivingRuntime({
 }){
   const physicsShadow=createPerWheelShadowSolver({hz:120,maxSubSteps:8});
   let lastBreakawayAuthority=0;
+  let lastRecoveryAuthority=0,recoveryMemory=0,recoveryVehicleId=null,recoveryResets=0;
   let lastRoadFriction=null;
   let wasAirborne=false;
   let serviceBrakeGripScale=1;
@@ -650,6 +651,21 @@ export function createDrivingRuntime({
       enabled:(VEHICLE.vehicleClass??'passenger')==='passenger'&&
         !(Number(VEHICLE.aeroDownforceClA)>0)&&useLegacyDriftAssist
     });
+    const recoveryId=physicalTireForces?.vehicleId;
+    const discontinuities=physicalTireForces?.stateDiscontinuityResets||0;
+    if(recoveryId!==recoveryVehicleId||discontinuities!==recoveryResets){
+      recoveryMemory=0;recoveryVehicleId=recoveryId;recoveryResets=discontinuities;
+    }
+    const recovery=advanceDriftRecoveryAuthority({
+      previous:recoveryMemory,dt,heading,velocityHeading,speedAbs,yawRate:dynamicYawRate,
+      physicalYawAccel:physicalTireYawAccel,physicalTrajectoryYawRate,
+      wheels:physicalTireForces?.wheels||[],airborne:airborneNow,onPavement,
+      handbrake:hand,serviceBrake:serviceBrakeInput>.04,
+      enabled:(VEHICLE.vehicleClass??'passenger')==='passenger'&&
+        !(Number(VEHICLE.aeroDownforceClA)>0)&&useLegacyDriftAssist
+    });
+    recoveryMemory=recovery.memory;lastRecoveryAuthority=recovery.authority;
+    const measuredDriftAuthority=Math.max(lastBreakawayAuthority,lastRecoveryAuthority);
     const yawResponse=yawResponseRate({vehicle:VEHICLE,speedAbs,airborne:airborneNow});
     const yawAuthority=advanceYawAuthority({
       yawRate,dynamicYawRate,dt,yawResponse,
@@ -658,7 +674,7 @@ export function createDrivingRuntime({
       powerOversteerYaw:VEHICLE.powerOversteerYaw,speedAbs,speed,steeringTravelSpeed,handbrake:hand,
       currentSideslip,frictionYawAccel,rearLateralForceLoss,physicalTireYawAccel,
       targetFrontSlip,targetRearSlip,frontLateralForceScale,rearLateralForceScale,
-      breakawayAuthority:lastBreakawayAuthority
+      breakawayAuthority:measuredDriftAuthority
     });
     yawRate=yawAuthority.yawRate;
     dynamicYawRate=yawAuthority.dynamicYawRate;
@@ -694,7 +710,7 @@ export function createDrivingRuntime({
       offroadMomentumYawRate:offroadSlipForce.momentumYawRate,
       onPavement,driftPhysicalAuthority,driftKinematicScale,useLegacyDriftAssist,
       baseDriftPhysicalAuthority:yawAuthority.baseDriftPhysicalAuthority,
-      breakawayAuthority:lastBreakawayAuthority,
+      breakawayAuthority:measuredDriftAuthority,
       netLateralAccel,physicalTrajectoryYawRate,
       trajectoryLateralCapacityAccel:rawTrajectoryLateralCapacityAccel
     });
@@ -752,6 +768,7 @@ export function createDrivingRuntime({
       ...physicsShadow.diagnostics(),
       serviceBrakeGripScale,
       breakawayAuthority:lastBreakawayAuthority,
+      recoveryAuthority:lastRecoveryAuthority,
       roadFriction:lastRoadFriction,
       absEnabled:false
     })

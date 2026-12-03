@@ -108,3 +108,38 @@ export function measuredBreakawayAuthority({
   const locked=handbrake?rearLock*frontLateral:0;
   return clamp01(speedGate*steerGate*Math.max(rearFirst,reverse,locked));
 }
+
+
+// R5b2a: retain physical authority during genuine recovery, not another
+// initiation mechanism. A recent large slide is required, as are a measured
+// stabilizing yaw moment and a measured closing velocity-axis angle.
+// No extra corrective torque or steering assistance.
+export function advanceDriftRecoveryAuthority({
+  previous=0,dt=0,heading=0,velocityHeading=0,speedAbs=0,yawRate=0,
+  physicalYawAccel=0,physicalTrajectoryYawRate=0,wheels=[],
+  airborne=false,onPavement=true,handbrake=false,serviceBrake=false,enabled=true
+}={}){
+  if(!enabled||airborne||!onPavement||serviceBrake||Math.abs(finite(speedAbs))<1.25)
+    return {memory:0,authority:0};
+  let front=false,rear=false;
+  for(const w of wheels){
+    if(finite(w?.normalLoadN)<=1)continue;
+    if(w.front)front=true;else rear=true;
+  }
+  if(!front||!rear)return {memory:0,authority:0};
+  const delta=finite(velocityHeading)-finite(heading);
+  const beta=.5*Math.atan2(Math.sin(2*delta),Math.cos(2*delta));
+  const slip=Math.abs(beta);
+  const step=Math.max(0,finite(dt));
+  const memory=slip>=.30?1:clamp01(previous)*Math.exp(-step/.30);
+  // The travel-axis representation changes branch at 90 degrees. Do not
+  // interpret that branch crossing as grip recovery.
+  if(handbrake||slip<.035||slip>=1.35)return {memory:slip<.035?0:memory,authority:0};
+  const yaw=finite(yawRate),moment=finite(physicalYawAccel);
+  const curvature=finite(physicalTrajectoryYawRate);
+  const closing=-Math.sign(beta)*(curvature-yaw);
+  const restoring=smoothstep01((-Math.sign(yaw)*moment-.05)/.55);
+  const converging=smoothstep01((closing-.02)/.25);
+  const residual=smoothstep01((slip-.035)/.105);
+  return {memory,authority:clamp01(memory*restoring*converging*residual)};
+}
