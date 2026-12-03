@@ -272,20 +272,43 @@ function runtimeIntegrationProbe({
   // Enter the brake phase from the runtime's own settled small-slip corner,
   // not from a synthetic state whose physical and bicycle yaw targets differ.
   for(let frame=0;frame<Math.round(frameRate*.75);frame++)runtime.update(frameDt);
+  const beforeBrakePhysical=runtime.physicsShadowDiagnostics();
   braking=true;
   runtime.update(frameDt);
+  const firstPhysical=runtime.physicsShadowDiagnostics();
   const firstFrame={
     brakeAccel:capturedBrake.acceleration,
     forceScale:capturedBrake.combinedGripScale,
     tireSolverBrakeAccel:capturedGripArgs.serviceBrakeAccel,
-    loadTransferAccel:runtime.physicsShadowDiagnostics().longitudinalLoadTransferAccel
+    physicalSolverBrakeAccel:firstPhysical.requestedBrakeAccel,
+    loadTransferAccel:firstPhysical.longitudinalLoadTransferAccel
   };
   assert.equal(firstFrame.forceScale,1,
     `removed ABS still rescaled direct service braking: ${capturedBrake?.combinedGripScale}`);
   assert.ok(Math.abs(firstFrame.tireSolverBrakeAccel-firstFrame.brakeAccel)<1e-10,
     'aggregate tire solver did not receive allocated brake acceleration');
-  assert.ok(Math.abs(firstFrame.loadTransferAccel-firstFrame.brakeAccel)<1e-10,
-    'per-wheel tire solver/load transfer did not receive allocated brake acceleration');
+  assert.ok(Math.abs(firstFrame.physicalSolverBrakeAccel-firstFrame.brakeAccel)<1e-10,
+    'per-wheel tire solver did not receive allocated brake acceleration');
+  // R5b1 deliberately separates brake torque demand from pitch response.
+  // Preserve exact brake command forwarding, verify the new causal response
+  // and its resulting normal loads, rather than requiring instantaneous
+  // transfer of an acceleration the contact patches may never achieve.
+  assert.equal(firstPhysical.longitudinalLoadTransferSource,'measured-tire-force');
+  const transferLimit=Math.max(3,Math.abs(vehicle.longitudinalAccelLimit));
+  assert.ok(Number.isFinite(firstFrame.loadTransferAccel)&&Math.abs(firstFrame.loadTransferAccel)<=transferLimit);
+  if(firstPhysical.steps===1){
+    assert.ok(Math.abs(firstFrame.loadTransferAccel-beforeBrakePhysical.nextLongitudinalLoadTransferAccel)<1e-10,
+      'first fixed step did not consume the previously measured pitch response');
+  }
+  const frontIndex=vehicle.axles.findIndex(axle=>axle.positionM>=0);
+  const transfer=Math.max(-.32,Math.min(.32,firstFrame.loadTransferAccel*vehicle.cgHeight/(G*vehicle.wheelbase)));
+  const expectedFrontFraction=Math.max(.05,Math.min(.95,vehicle.axles[frontIndex].staticLoadFraction-transfer));
+  assert.ok(Math.abs(firstPhysical.axleLoads[frontIndex]-expectedFrontFraction)<1e-10,
+    'pitch feedback did not drive front axle normal load');
+  const expectedNext=Math.max(-transferLimit,Math.min(transferLimit,
+    firstFrame.loadTransferAccel+(firstPhysical.predictedAccelZ-firstFrame.loadTransferAccel)*(1-Math.exp(-(1/120)/.055))));
+  assert.ok(Math.abs(firstPhysical.nextLongitudinalLoadTransferAccel-expectedNext)<1e-8,
+    'next pitch load did not follow the measured tire force response');
   assert.ok(state.speed<speed,'allocated trail brake did not decelerate the runtime vehicle');
   let maxFourWheelSlide=Math.min(state.frontSlipAmount,state.rearSlipAmount);
   let maxFrontSlip=state.frontSlipAmount;
@@ -382,6 +405,7 @@ function runtimeIntegrationProbe({
     firstBrakeG:Number((Math.abs(firstFrame.brakeAccel)/G).toFixed(3)),
     firstForceScale:Number(firstFrame.forceScale.toFixed(3)),
     tireSolverBrakeG:Number((Math.abs(firstFrame.tireSolverBrakeAccel)/G).toFixed(3)),
+    physicalSolverBrakeG:Number((Math.abs(firstFrame.physicalSolverBrakeAccel)/G).toFixed(3)),
     loadTransferBrakeG:Number((Math.abs(firstFrame.loadTransferAccel)/G).toFixed(3)),
     finalSpeedKmh:Number((state.speed*3.6).toFixed(1)),
     finalBrakeG:Number((Math.abs(capturedBrake.acceleration)/G).toFixed(3)),
