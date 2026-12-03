@@ -9,7 +9,7 @@ import {
 } from './physics/longitudinal-control.js';
 import {
   createManeuverState,
-  jTurnTransientSteeringSpeed,usesMeasuredReverseHandling
+  jTurnTransientSteeringSpeed
 } from './physics/maneuver-state.js';
 import {
   advanceMomentumDirection,
@@ -192,7 +192,6 @@ export function createDrivingRuntime({
 }){
   const physicsShadow=createPerWheelShadowSolver({hz:120,maxSubSteps:8});
   let lastBreakawayAuthority=0;
-  let lastReverseSteering=null;
   let lastRecoveryAuthority=0,recoveryMemory=0,recoveryVehicleId=null,recoveryResets=0;
   let lastRoadFriction=null;
   let wasAirborne=false;
@@ -496,9 +495,7 @@ export function createDrivingRuntime({
     currentSteerAngle=steerAngle;
 
     const bodyLongitudinalSpeed=bodyRelativeLongitudinalSpeed({speed,heading,velocityHeading});
-    const measuredReverseHandling=usesMeasuredReverseHandling(VEHICLE);
     const jTurnLatchedActive=maneuverState.advanceJTurn({
-      enabled:!measuredReverseHandling,
       bodyLongitudinalSpeed,
       speedAbs,
       steerAngle,
@@ -513,7 +510,6 @@ export function createDrivingRuntime({
       fallbackSpeed:baseSteeringTravelSpeed,
       active:jTurnLatchedActive
     });
-    lastReverseSteering={measuredReverseHandling,jTurnLatchedActive,bodyLongitudinalSpeed,baseSteeringTravelSpeed,steeringTravelSpeed};
     const lateralEnvelope=lateralDynamicsEnvelope({vehicle:VEHICLE,speed:steeringTravelSpeed,steerAngle,steerInput:steer,driveThrottle,onPavement,surfaceGrip:steeringSurfaceGrip,roadSurfaceCapacityScale,awdOffroadGripBonus,offroadPeakMu:offroadFrictionModel?.peak,rearSlipAmount:0,airborne:airborneNow},dynamicsScratch.lateral);
     let yawRate=lateralEnvelope.yawRate*truckTrailerSystem.tractorYawScale(speedAbs);
     const drivetrain=lateralEnvelope.drivetrain;
@@ -773,7 +769,6 @@ export function createDrivingRuntime({
       serviceBrakeGripScale,
       breakawayAuthority:lastBreakawayAuthority,
       recoveryAuthority:lastRecoveryAuthority,
-      reverseSteering:lastReverseSteering,
       roadFriction:lastRoadFriction,
       absEnabled:false
     })

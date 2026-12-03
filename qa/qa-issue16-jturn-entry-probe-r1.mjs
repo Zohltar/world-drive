@@ -15,6 +15,8 @@ import {
   laneKeepAssistCommand
 } from '../src/physics/vehicle-dynamics.js';
 import {angleDelta} from '../src/routing.js';
+import {ackermannSteeringAngles,ackermannAngleForSide} from '../src/physics/steering-geometry.js';
+import {contactPatchVelocity,resolveTireForces,tireProfileForVehicle} from '../src/physics/tire-model.js';
 
 const DEG=180/Math.PI;
 
@@ -56,7 +58,10 @@ function buildRuntime(id,scenario){
   const VEHICLE=system.physics;
   let state={...initialState(scenario.initialSpeed),...scenario.initialState};
   let time=0,lastEnvelopeSpeed=0;
-  const contacts=contactsFor(id);
+  const contacts=scenario.profileContacts?VEHICLE.axles.flatMap((a,i)=>['left','right'].map(side=>({
+    axleIndex:i,front:a.positionM>=0,side,localX:(side==='left'?-1:1)*a.trackWidth/2,
+    localZ:a.positionM,contact:true,contactFactor:1
+  }))):contactsFor(id);
   const dummyEls=new Map();
   const dollar=key=>{if(!dummyEls.has(key))dummyEls.set(key,{textContent:''});return dummyEls.get(key);};
   const car={position:{x:0,y:0,z:0},rotation:{set(){}}};
@@ -251,18 +256,13 @@ for(const id of ids)for(const frameRate of [60,120,280]){
     const sim=buildRuntime(id,{initialSpeed:-kmh/3.6,surface:'asphalt-dry',
       steer:t=>t<1.45?sign:0,handbrake:()=>false,accelerate:()=>false});
     const dt=1/frameRate;
-    let firstOverride=null,firstForward=null,peakYawAccel=0,peakSlip=0,maxInputError=0;
+    let firstOverride=null,firstForward=null,peakYawAccel=0,peakSlip=0;
     let prior=sim.state.dynamicYawRate,priorMomentum=sim.state.velocityHeading;
     const samples=[];
     for(let i=0;i<frameRate*3;i++){
       const s=sim.step(dt);
       const body=bodyRelativeLongitudinalSpeed(s);
-      const steering=sim.diagnostics().reverseSteering;
-      assert.equal(steering.measuredReverseHandling,true);
-      assert.equal(steering.jTurnLatchedActive,false);
-      const override=Math.abs(sim.envelopeSpeed-steering.bodyLongitudinalSpeed);
-      maxInputError=Math.max(maxInputError,override);
-      assert.ok(override<1e-10,'reverse steering used a nonphysical longitudinal speed');
+      const override=Math.abs(sim.envelopeSpeed-body);
       const slip=travelAxisSideslip(s)*DEG;
       if(firstOverride===null&&override>.1)firstOverride=sim.time;
       if(firstForward===null&&body>.1)firstForward=sim.time;
@@ -272,7 +272,7 @@ for(const id of ids)for(const frameRate of [60,120,280]){
       if(i%Math.max(1,Math.round(frameRate*.10))===0){
         const p=sim.diagnostics();
         samples.push({t:+sim.time.toFixed(3),bodyKmh:+(body*3.6).toFixed(2),signedKmh:+(s.speed*3.6).toFixed(2),
-          envelopeKmh:+(sim.envelopeSpeed*3.6).toFixed(2),preYawBodyKmh:+(steering.bodyLongitudinalSpeed*3.6).toFixed(2),slip:+slip.toFixed(2),heading:+(s.heading*DEG).toFixed(2),
+          envelopeKmh:+(sim.envelopeSpeed*3.6).toFixed(2),slip:+slip.toFixed(2),heading:+(s.heading*DEG).toFixed(2),
           momentum:+(s.velocityHeading*DEG).toFixed(2),yaw:+(s.dynamicYawRate*DEG).toFixed(2),
           momentumRate:+(wrappedDelta(s.velocityHeading-priorMomentum)/dt*DEG).toFixed(2),
           physicalYawAccel:+((p.predictedYawAccel||0)*DEG).toFixed(2),steer:+(s.currentSteerAngle*DEG).toFixed(2),
@@ -280,6 +280,78 @@ for(const id of ids)for(const frameRate of [60,120,280]){
       }
       prior=s.dynamicYawRate;priorMomentum=s.velocityHeading;
     }
-    console.log('REVERSE_TRANSITION_PROBE '+JSON.stringify({id,frameRate,kmh,sign,firstOverride,firstForward,peakSlip,peakYawAccel,maxInputError,samples}));
+    console.log('REVERSE_TRANSITION_PROBE '+JSON.stringify({id,frameRate,kmh,sign,firstOverride,firstForward,peakSlip,peakYawAccel,samples}));
+  }
+}
+
+
+// R7c: Ackermann wheel axes do not flip when rolling in reverse.
+// A common instantaneous center must give zero lateral contact velocity
+// in either travel direction, and lateral slip force must oppose slip.
+for(const id of ids){
+  const vehicle=createVehicleSystem({initialId:id}).physics;
+  const tire=tireProfileForVehicle(id,vehicle);
+  const front=vehicle.axles.find(a=>a.positionM>=0),rear=vehicle.axles.find(a=>a.positionM<0);
+  const L=front.positionM-rear.positionM;
+  for(const vz of [-10,10])for(const delta of [-.35,.35]){
+    const geometry=ackermannSteeringAngles({wheelbase:L,trackWidth:front.trackWidth,centerAngle:delta});
+    const yawRate=vz*Math.tan(delta)/L,bodyVx=-yawRate*rear.positionM;
+    for(const side of ['left','right']){
+      const localX=(side==='left'?-1:1)*front.trackWidth/2;
+      const steerAngle=ackermannAngleForSide(geometry,side);
+      const patch=contactPatchVelocity({bodyVx,bodyVz:vz,yawRate,localX,localZ:front.positionM,steerAngle});
+      assert.ok(Math.abs(patch.lateral)<1e-8,'Ackermann rolling geometry fails '+id);
+      const force=resolveTireForces({tire,normalLoadN:3500,longitudinalSpeed:patch.longitudinal,
+        lateralSpeed:patch.lateral,wheelOmega:patch.longitudinal/tire.rollingRadiusM,steerAngle,localX,localZ:front.positionM});
+      assert.ok(Math.hypot(force.forceX,force.forceZ)<1e-6,'free rolling produced tire force '+id);
+    }
+  }
+}
+
+// Full-maneuver diagnostic: measure heading AND actual forward travel.
+// Profile CG-relative contact coordinates, real road material and signed
+// drive request (selector output only; no actual transmission UI).
+for(const id of ids)for(const frameRate of [60,120,280]){
+  for(const mode of ['coast','drive-at-heading90','drive-at-body-zero']){
+    let exitStarted=false,steerReleased=false,driveStartedAt=null;
+    const scenario={initialSpeed:-36/3.6,surface:'asphalt-dry',profileContacts:true,
+      steer:(t,s)=>{
+        if(bodyRelativeLongitudinalSpeed(s)>1&&travelAxisSideslip(s)<.20)steerReleased=true;
+        return t>=.25&&t<3.0&&!steerReleased?1:0;
+      },handbrake:()=>false,accelerate:()=>false,
+      drive:(t,s)=>{
+        if(!exitStarted&&((mode==='drive-at-heading90'&&Math.abs(s.heading)>=Math.PI/2)||
+          (mode==='drive-at-body-zero'&&bodyRelativeLongitudinalSpeed(s)>=0))){
+          exitStarted=true;driveStartedAt=t;
+        }
+        return exitStarted?.8:0;
+      }};
+    const sim=buildRuntime(id,scenario);
+    let first90=null,first150=null,firstBodyForward=null,firstAlignedForward=null,peakHeading=0,peakSlip=0;
+    const samples=[];
+    for(let i=0;i<frameRate*5;i++){
+      const s=sim.step(1/frameRate);
+      const heading=Math.abs(s.heading)*DEG;
+      const body=bodyRelativeLongitudinalSpeed(s);
+      const slip=travelAxisSideslip(s)*DEG;
+      if(first90===null&&heading>=90)first90=sim.time;
+      if(first150===null&&heading>=150)first150=sim.time;
+      if(firstBodyForward===null&&body>.1)firstBodyForward=sim.time;
+      if(firstAlignedForward===null&&body>1&&slip<12)firstAlignedForward=sim.time;
+      peakHeading=Math.max(peakHeading,heading);peakSlip=Math.max(peakSlip,slip);
+      assert.ok([body,s.heading,s.velocityHeading,s.speed,s.dynamicYawRate].every(Number.isFinite));
+      if(i%Math.max(1,Math.round(frameRate*.125))===0){
+        const p=sim.diagnostics();
+        const wheels=(p.wheels||[]).map(w=>({front:w.front,side:w.side,steerDeg:+(w.steerAngle*DEG).toFixed(2),
+          patchLong:+w.longitudinalSpeed.toFixed(3),patchLat:+w.lateralSpeed.toFixed(3),
+          slipDeg:+(w.slipAngle*DEG).toFixed(2),slipRatio:+w.slipRatio.toFixed(3),
+          fx:+w.forceX.toFixed(1),fz:+w.forceZ.toFixed(1),moment:+w.yawMomentNm.toFixed(1),load:+w.normalLoadN.toFixed(1)}));
+        samples.push({t:+sim.time.toFixed(3),heading:+heading.toFixed(2),slip:+slip.toFixed(2),bodyKmh:+(body*3.6).toFixed(2),
+          speedKmh:+(s.speed*3.6).toFixed(2),rackDeg:+(s.currentSteerAngle*DEG).toFixed(2),
+          yawDegS:+(s.dynamicYawRate*DEG).toFixed(2),forceX:p.totalForceX,forceZ:p.totalForceZ,
+          yawMoment:p.totalYawMomentNm,breakaway:p.breakawayAuthority,recovery:p.recoveryAuthority,wheels});
+      }
+    }
+    console.log('JTURN_EXIT_PROBE '+JSON.stringify({id,frameRate,mode,driveStartedAt,first90,first150,firstBodyForward,firstAlignedForward,peakHeading,peakSlip,samples}));
   }
 }

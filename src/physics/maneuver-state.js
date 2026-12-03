@@ -45,7 +45,6 @@ export function jTurnExitEligible({
 }
 
 export function advanceJTurnLatchedState({
-  enabled=true,
   active=false,
   bodyLongitudinalSpeed=0,
   speedAbs=0,
@@ -55,7 +54,6 @@ export function advanceJTurnLatchedState({
   onPavement=true,
   sideslipRad=0
 }={}){
-  if(!enabled)return false;
   const entryEligible=jTurnEntryEligible({
     bodyLongitudinalSpeed,speedAbs,steerAngle,handbrake,airborne,onPavement
   });
@@ -110,14 +108,4 @@ export function createManeuverState({rearHandbrakeSlipState=0,jTurnLatchedActive
       return {rearHandbrakeSlipState:rearSlip,jTurnLatchedActive:jTurnActive};
     }
   };
-}
-
-
-// Issue 16 R7b: ordinary road cars now have measured breakaway and
-// recovery authority. Do not impose a scripted reverse steering speed or
-// bypass the curvature limit solely because the old entry threshold fired.
-// Preserve the separately calibrated special-class and legacy opt-out paths.
-export function usesMeasuredReverseHandling(vehicle={}){
-  return (vehicle.vehicleClass??'passenger')==='passenger'&&
-    !(Number(vehicle.aeroDownforceClA)>0)&&vehicle.legacyDriftAssist!==false;
 }
