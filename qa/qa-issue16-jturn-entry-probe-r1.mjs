@@ -251,13 +251,18 @@ for(const id of ids)for(const frameRate of [60,120,280]){
     const sim=buildRuntime(id,{initialSpeed:-kmh/3.6,surface:'asphalt-dry',
       steer:t=>t<1.45?sign:0,handbrake:()=>false,accelerate:()=>false});
     const dt=1/frameRate;
-    let firstOverride=null,firstForward=null,peakYawAccel=0,peakSlip=0;
+    let firstOverride=null,firstForward=null,peakYawAccel=0,peakSlip=0,maxInputError=0;
     let prior=sim.state.dynamicYawRate,priorMomentum=sim.state.velocityHeading;
     const samples=[];
     for(let i=0;i<frameRate*3;i++){
       const s=sim.step(dt);
       const body=bodyRelativeLongitudinalSpeed(s);
-      const override=Math.abs(sim.envelopeSpeed-body);
+      const steering=sim.diagnostics().reverseSteering;
+      assert.equal(steering.measuredReverseHandling,true);
+      assert.equal(steering.jTurnLatchedActive,false);
+      const override=Math.abs(sim.envelopeSpeed-steering.bodyLongitudinalSpeed);
+      maxInputError=Math.max(maxInputError,override);
+      assert.ok(override<1e-10,'reverse steering used a nonphysical longitudinal speed');
       const slip=travelAxisSideslip(s)*DEG;
       if(firstOverride===null&&override>.1)firstOverride=sim.time;
       if(firstForward===null&&body>.1)firstForward=sim.time;
@@ -267,7 +272,7 @@ for(const id of ids)for(const frameRate of [60,120,280]){
       if(i%Math.max(1,Math.round(frameRate*.10))===0){
         const p=sim.diagnostics();
         samples.push({t:+sim.time.toFixed(3),bodyKmh:+(body*3.6).toFixed(2),signedKmh:+(s.speed*3.6).toFixed(2),
-          envelopeKmh:+(sim.envelopeSpeed*3.6).toFixed(2),slip:+slip.toFixed(2),heading:+(s.heading*DEG).toFixed(2),
+          envelopeKmh:+(sim.envelopeSpeed*3.6).toFixed(2),preYawBodyKmh:+(steering.bodyLongitudinalSpeed*3.6).toFixed(2),slip:+slip.toFixed(2),heading:+(s.heading*DEG).toFixed(2),
           momentum:+(s.velocityHeading*DEG).toFixed(2),yaw:+(s.dynamicYawRate*DEG).toFixed(2),
           momentumRate:+(wrappedDelta(s.velocityHeading-priorMomentum)/dt*DEG).toFixed(2),
           physicalYawAccel:+((p.predictedYawAccel||0)*DEG).toFixed(2),steer:+(s.currentSteerAngle*DEG).toFixed(2),
@@ -275,6 +280,6 @@ for(const id of ids)for(const frameRate of [60,120,280]){
       }
       prior=s.dynamicYawRate;priorMomentum=s.velocityHeading;
     }
-    console.log('REVERSE_TRANSITION_PROBE '+JSON.stringify({id,frameRate,kmh,sign,firstOverride,firstForward,peakSlip,peakYawAccel,samples}));
+    console.log('REVERSE_TRANSITION_PROBE '+JSON.stringify({id,frameRate,kmh,sign,firstOverride,firstForward,peakSlip,peakYawAccel,maxInputError,samples}));
   }
 }

@@ -5,7 +5,7 @@ import {
   advanceHandbrakeRearSlipState,
   advanceJTurnLatchedState,
   jTurnEntryEligible,
-  jTurnExitEligible
+  jTurnExitEligible,usesMeasuredReverseHandling,jTurnTransientSteeringSpeed
 } from '../src/physics/maneuver-state.js';
 
 const state=createManeuverState();
@@ -46,3 +46,23 @@ for(const forbidden of ['estimateWheelGripUsage','createPerWheelShadowSolver','l
   assert.ok(!maneuverSource.includes(forbidden),`maneuver-state must not take ownership of tire/yaw physics: ${forbidden}`);
 }
 console.log('CLEANUP B3 MANEUVER STATE OWNERSHIP QA: PASS',{hb1,hb2,latched90});
+
+
+// The old latch remains available for legacy/special classes. The measured
+// passenger path must never enter it, even above its historical speed gate,
+// and any pre-existing latch must clear immediately when the policy disables it.
+assert.equal(usesMeasuredReverseHandling({vehicleClass:'passenger'}),true);
+assert.equal(usesMeasuredReverseHandling({}),true);
+for(const v of [{vehicleClass:'tractor'},{vehicleClass:'racecar'},{aeroDownforceClA:2},{legacyDriftAssist:false}]){
+  assert.equal(usesMeasuredReverseHandling(v),false);
+}
+for(const speedAbs of [8.49,8.5,8.51,10,12])for(const active of [true,false]){
+  const args={...entryArgs,speedAbs,bodyLongitudinalSpeed:-speedAbs,active,enabled:false};
+  assert.equal(advanceJTurnLatchedState(args),false);
+}
+const disabledState=createManeuverState({jTurnLatchedActive:true});
+assert.equal(disabledState.advanceJTurn({...sidewaysArgs,enabled:false}),false);
+for(const fallbackSpeed of [-8,-4,0,4,8]){
+  assert.equal(jTurnTransientSteeringSpeed({speed:-10,fallbackSpeed,active:false}),fallbackSpeed);
+}
+console.log('ISSUE 16 R7b: measured reverse path never overrides body-axis steering speed PASS');
