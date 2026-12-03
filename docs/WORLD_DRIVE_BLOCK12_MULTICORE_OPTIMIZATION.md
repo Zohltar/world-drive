@@ -58,3 +58,5 @@ Permanent QA uses real Three geometry with mocked tile I/O and controlled idle s
 
 ## O2 and Issue #16 acceptance status (2026-12-03)
 O2 reference `eb1058a94c15d48c65b607187b998860df355bfe`; Dev Integration 46930223617 PASS. User observed approximately 280 FPS on O2 but identified a handling regression that became Issue #16; no quantitative paired comparison was supplied. R6 human handling PASS on the descendant `bb2c39e39bd3cc0975bf3d378f46065fda253086`, exact-head QA 47030454425 and 47030454366 PASS. Human report does not supply current FPS, paired O1/O2 p95/p99 data or the specific Yungas imagery clearance evidence. Do not conflate handling PASS with completion of the O2 acceptance gate. Keep O2 reference unchanged. Before combined dev integration, finish the separate O2 gate or obtain explicit user approval to revise it. O3 remains pending.
+
+Follow-up: the user's later reverse-drift concern narrows R6 acceptance to forward handling. Reverse-only R7a diagnosis is active; O2 remains isolated and pending its independent gate.

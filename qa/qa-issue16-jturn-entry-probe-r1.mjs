@@ -55,7 +55,7 @@ function buildRuntime(id,scenario){
   const system=createVehicleSystem({initialId:id});
   const VEHICLE=system.physics;
   let state={...initialState(scenario.initialSpeed),...scenario.initialState};
-  let time=0;
+  let time=0,lastEnvelopeSpeed=0;
   const contacts=contactsFor(id);
   const dummyEls=new Map();
   const dollar=key=>{if(!dummyEls.has(key))dummyEls.set(key,{textContent:''});return dummyEls.get(key);};
@@ -101,7 +101,7 @@ function buildRuntime(id,scenario){
     physicsRoadFrameScratch:{},dynamicsScratch:{drive:{},brake:{},handbrake:{},grade:{},steering:{},lateral:{},grip:{}},
     roadProfileFrameAtCum:()=>flatFrame(state),ensureRoadProfileNear:()=>flatFrame(state),roadFrameAt:()=>flatFrame(state),
     terrainAbs:()=>0,routePointAtCum:()=>({x:state.absX,z:state.absZ,angle:0}),laneKeepAssistCommand,angleDelta,
-    steeringCommand,advanceSteeringRack,lateralDynamicsEnvelope,estimateWheelGripUsage,yawResponseRate,limitMomentumHeadingDelta,
+    steeringCommand,advanceSteeringRack,lateralDynamicsEnvelope:(args,out)=>{lastEnvelopeSpeed=args.speed;return lateralDynamicsEnvelope(args,out);},estimateWheelGripUsage,yawResponseRate,limitMomentumHeadingDelta,
     recenterIfNeeded(){},updateRunChallenge(){},terrainFrameAt:()=>({y:0,pitch:0,roll:0}),ROAD_SURFACE_OFFSET:0,
     TIRE_VISUAL_CLEARANCE:0,setFastWheelRoadSupport(){},car,
     skidMarks:{updateLocal(){}},xzToLL:()=>({lat:0,lon:0}),elevationService:{elevationAt:()=>0},altitudeEl:{textContent:''},
@@ -110,7 +110,7 @@ function buildRuntime(id,scenario){
   });
   return {
     step(dt){time+=dt;runtime.update(dt);return state;},
-    get state(){return state;},get time(){return time;},diagnostics:runtime.physicsShadowDiagnostics,VEHICLE
+    get state(){return state;},get time(){return time;},get envelopeSpeed(){return lastEnvelopeSpeed;},diagnostics:runtime.physicsShadowDiagnostics,VEHICLE
   };
 }
 
@@ -236,5 +236,45 @@ for(const id of ids)for(const frameRate of [60,120,280]){
     assert.ok(sign>0?row.minSteerDeg<-5:row.maxSteerDeg>5,'countersteer never reached opposite lock');
     assert.ok(row.finalAxisSlipDeg>=0&&row.finalAxisSlipDeg<=90.000001);
     console.log('RECOVERY_RUNTIME_PROBE '+JSON.stringify(row));
+  }
+}
+
+
+// R7a: reverse-only diagnostic. Sample tightly across the legacy 8.5 m/s
+// J-turn entry gate, with actual road material and mirrored steering.
+// Record the final lateral-envelope input (including any latch override)
+// separately from signed chassis-axis velocity and signed speed storage.
+// No handling threshold is changed, and no claim of a completed J-turn
+// is based on heading alone.
+for(const id of ids)for(const frameRate of [60,120,280]){
+  for(const kmh of [30.4,31.0,31.6])for(const sign of [1,-1]){
+    const sim=buildRuntime(id,{initialSpeed:-kmh/3.6,surface:'asphalt-dry',
+      steer:t=>t<1.45?sign:0,handbrake:()=>false,accelerate:()=>false});
+    const dt=1/frameRate;
+    let firstOverride=null,firstForward=null,peakYawAccel=0,peakSlip=0;
+    let prior=sim.state.dynamicYawRate,priorMomentum=sim.state.velocityHeading;
+    const samples=[];
+    for(let i=0;i<frameRate*3;i++){
+      const s=sim.step(dt);
+      const body=bodyRelativeLongitudinalSpeed(s);
+      const override=Math.abs(sim.envelopeSpeed-body);
+      const slip=travelAxisSideslip(s)*DEG;
+      if(firstOverride===null&&override>.1)firstOverride=sim.time;
+      if(firstForward===null&&body>.1)firstForward=sim.time;
+      peakYawAccel=Math.max(peakYawAccel,Math.abs(s.dynamicYawRate-prior)/dt);
+      peakSlip=Math.max(peakSlip,slip);
+      assert.ok([body,sim.envelopeSpeed,s.heading,s.velocityHeading,s.speed,s.dynamicYawRate].every(Number.isFinite));
+      if(i%Math.max(1,Math.round(frameRate*.10))===0){
+        const p=sim.diagnostics();
+        samples.push({t:+sim.time.toFixed(3),bodyKmh:+(body*3.6).toFixed(2),signedKmh:+(s.speed*3.6).toFixed(2),
+          envelopeKmh:+(sim.envelopeSpeed*3.6).toFixed(2),slip:+slip.toFixed(2),heading:+(s.heading*DEG).toFixed(2),
+          momentum:+(s.velocityHeading*DEG).toFixed(2),yaw:+(s.dynamicYawRate*DEG).toFixed(2),
+          momentumRate:+(wrappedDelta(s.velocityHeading-priorMomentum)/dt*DEG).toFixed(2),
+          physicalYawAccel:+((p.predictedYawAccel||0)*DEG).toFixed(2),steer:+(s.currentSteerAngle*DEG).toFixed(2),
+          breakaway:p.breakawayAuthority,recovery:p.recoveryAuthority});
+      }
+      prior=s.dynamicYawRate;priorMomentum=s.velocityHeading;
+    }
+    console.log('REVERSE_TRANSITION_PROBE '+JSON.stringify({id,frameRate,kmh,sign,firstOverride,firstForward,peakSlip,peakYawAccel,samples}));
   }
 }
