@@ -490,6 +490,17 @@ for(const id of ids)for(const frameRate of [60,120,280]){
         const yawAccel=(s.dynamicYawRate-previousYaw)/dt;
         previousYaw=s.dynamicYawRate;
         assert.ok([slip,yawAccel,s.speed,s.heading].every(Number.isFinite));
+        // R8b: observed nonzero rear commands must have equal magnitude
+        // even under asymmetric instantaneous wheel loading. Front never
+        // receives parking-brake torque. Diagnostic time can lag input by
+        // one fixed step, so inspect the actual reported command.
+        assert.ok(w.filter(x=>x.front).every(x=>Math.abs(x.handbrakeTorqueNm||0)<1e-8));
+        const commanded=rear.filter(x=>Math.abs(x.handbrakeTorqueNm||0)>1e-8);
+        if(commanded.length===2){
+          assert.ok(Math.abs(Math.abs(commanded[0].handbrakeTorqueNm)-Math.abs(commanded[1].handbrakeTorqueNm))<1e-8,
+            'mechanical rear brake torque tracks instantaneous load '+id);
+        }
+        if(pulse===0)assert.ok(w.every(x=>Math.abs(x.handbrakeTorqueNm||0)<1e-8));
         if(t>=engage&&t<release){
           if(firstRearLock===null&&locked>0)firstRearLock=t-engage;
           if(firstBothRearLocked===null&&rear.length===2&&locked===2)firstBothRearLocked=t-engage;
@@ -509,10 +520,14 @@ for(const id of ids)for(const frameRate of [60,120,280]){
             frontMoment:w.filter(x=>x.front).reduce((v,x)=>v+x.yawMomentNm,0),
             rearMoment:rear.reduce((v,x)=>v+x.yawMomentNm,0),
             wheels:w.map(x=>({front:x.front,side:x.side,locked:x.locked,omega:x.wheelOmega,
-              load:x.normalLoadN,patchLong:x.longitudinalSpeed,patchLat:x.lateralSpeed,
+              load:x.normalLoadN,handbrakeTorque:x.handbrakeTorqueNm,patchLong:x.longitudinalSpeed,patchLat:x.lateralSpeed,
               slipAngle:x.slipAngle,slipRatio:x.slipRatio,util:x.utilization,
               fx:x.fxWheel,fy:x.fyWheel,moment:x.yawMomentNm}))});
         }
+      }
+      if(pulse===.45&&kmh===60&&frameRate===120){
+        assert.ok(firstRearLock!==null&&firstRearLock<=.30,
+          'R8b first rear lock exceeds .30 s at 60 km/h '+id+' '+sign+' '+firstRearLock);
       }
       rows.push({pulse,firstRearLock,firstBothRearLocked,firstSlip10,firstSlip20,lockedDuration,
         peakSlip,peakYaw,peakAuthority,atRelease,samples});

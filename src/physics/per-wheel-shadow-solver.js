@@ -424,6 +424,7 @@ function serializableWheel(wheel){
     wheelRpm:wheel.wheelOmega*60/(2*Math.PI),
     locked:!!wheel.locked,
     absActive:!!wheel.absActive,
+    handbrakeTorqueNm:wheel.handbrakeTorqueNm,
     slipRatio:wheel.slipRatio,
     slipAngle:wheel.slipAngle,
     fxWheel:wheel.fxWheel,
@@ -695,8 +696,16 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       let handbrakeTorqueNm=0;
       if(handbrake&&rear&&normalLoadN>0){
         const rollingSign=Math.sign(state.omega||patch.longitudinal||1);
-        const hardwareScale=Math.max(.7,finite(vehicle?.handbrakeTorqueScale,1.18));
-        handbrakeTorqueNm=-rollingSign*normalLoadN*Math.max(.75,tire.peakMu)*tire.rollingRadiusM*hardwareScale;
+        // R8b: a mechanical parking brake has a hardware torque capacity,
+        // not a torque that falls as the contact unloads. Use equal nominal
+        // rear-wheel torque referenced to static axle weight; current load
+        // still determines the tire reaction and lock through the integrator.
+        // The default 1.55 is a fleet pilot calibration, not OEM brake data.
+        const hardwareScale=Math.max(.7,finite(vehicle?.handbrakeTorqueScale,passengerLoadModel?1.55:1.18));
+        const referenceLoadN=passengerLoadModel
+          ?massKg*G*axle.staticLoadFraction/2
+          :normalLoadN;
+        handbrakeTorqueNm=-rollingSign*referenceLoadN*Math.max(.75,tire.peakMu)*tire.rollingRadiusM*hardwareScale;
       }
 
       const wheelSurfaceId=contactSurfaceId(contact,surfaceId,input?.wheelSurfaceIds?.[index]);
@@ -762,6 +771,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
         wheelOmega:state.omega,
         locked:integrated.locked,
         absActive:integrated.absActive,
+        handbrakeTorqueNm,
         ...force
       }));
     }
