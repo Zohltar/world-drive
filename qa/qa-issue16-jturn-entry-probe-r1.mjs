@@ -403,17 +403,28 @@ for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]
       let peakRotation=0,peakYaw=0,peakSlip=0,first90=null,first150=null,
         firstForwardAligned=null,peakFrontMoment=0,peakRearMoment=0;
       const samples=[];
+      let verifiedGeometryFrames=0;
       for(let i=0;i<frameRate*3;i++){
         const s=sim.step(1/frameRate);
         const heading=Math.abs(s.heading-startHeading)*DEG;
         const slip=travelAxisSideslip(s)*DEG;
         const body=bodyRelativeLongitudinalSpeed(s);
         const diag=sim.diagnostics();
-        assert.equal(diag.contactGeometry,'profile-cg');
-        for(const w of diag.wheels||[]){
-          const a=sim.VEHICLE.axles[w.axleIndex];
-          assert.ok(Math.abs(w.localZ-a.positionM)<1e-12);
-          assert.ok(Math.abs(w.localX-(w.side==='left'?-1:1)*a.trackWidth*.5)<1e-12);
+        // At 280 Hz the first rendered frames can precede the first 120 Hz
+        // tire substep. Only an initial empty result is valid; once initialized
+        // require four physical wheels and CG geometry on every frame.
+        if(!verifiedGeometryFrames&&!(diag.wheels||[]).length){
+          assert.equal(diag.steps,0);
+          assert.ok(sim.time<1/120+1e-9,'solver did not initialize on time');
+        }else{
+          assert.equal(diag.contactGeometry,'profile-cg');
+          assert.equal(diag.wheels.length,4);
+          for(const w of diag.wheels){
+            const a=sim.VEHICLE.axles[w.axleIndex];
+            assert.ok(Math.abs(w.localZ-a.positionM)<1e-12);
+            assert.ok(Math.abs(w.localX-(w.side==='left'?-1:1)*a.trackWidth*.5)<1e-12);
+          }
+          verifiedGeometryFrames++;
         }
         const front=(diag.wheels||[]).filter(w=>w.front);
         const rear=(diag.wheels||[]).filter(w=>!w.front);
@@ -436,8 +447,9 @@ for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]
             frontZ:front.map(w=>w.localZ),rearZ:rear.map(w=>w.localZ)});
         }
       }
+      assert.ok(verifiedGeometryFrames>=frameRate*3-3,'missing geometry verification frames');
       results.push({geometry,peakRotation,peakYaw,peakSlip,first90,first150,firstForwardAligned,
-        peakFrontMoment,peakRearMoment,finalBodyKmh:bodyRelativeLongitudinalSpeed(sim.state)*3.6,samples});
+        peakFrontMoment,peakRearMoment,verifiedGeometryFrames,finalBodyKmh:bodyRelativeLongitudinalSpeed(sim.state)*3.6,samples});
     }
     const [render,profile]=results;
     for(const field of ['peakRotation','peakYaw','peakSlip','finalBodyKmh']){
