@@ -465,3 +465,72 @@ for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]
     console.log('CG_GEOMETRY_RUNTIME_PROBE '+JSON.stringify({id,frameRate,sign,mode,results}));
   }
 }
+
+
+// R8a: handbrake initiation, not a requested spin angle. Compare identical
+// steering inputs with and without a finite rear brake pulse, including straight
+// braking. Capture the lock delay, actual contact-patch moment and actual yaw
+// response; do not assume a held button means the tires have locked.
+for(const id of ids)for(const frameRate of [60,120,280]){
+  for(const kmh of [36,60])for(const sign of [-1,1]){
+    const rows=[];
+    for(const pulse of [0,.20,.45,.80]){
+      const engage=.35,release=engage+pulse;
+      const sim=buildRuntime(id,{initialSpeed:kmh/3.6,surface:'asphalt-dry',
+        actualRenderContacts:true,steer:t=>t>=.25&&t<1.3?sign:0,
+        handbrake:t=>pulse>0&&t>=engage&&t<release,accelerate:()=>false});
+      let firstRearLock=null,firstBothRearLocked=null,firstSlip10=null,firstSlip20=null;
+      let previousYaw=0,peakSlip=0,peakYaw=0,peakAuthority=0,lockedDuration=0;
+      let atRelease=null;const samples=[];
+      for(let i=0;i<frameRate*2.5;i++){
+        const dt=1/frameRate,s=sim.step(dt),t=sim.time;
+        const p=sim.diagnostics(),w=p.wheels||[],rear=w.filter(x=>!x.front&&x.normalLoadN>1);
+        const locked=rear.filter(x=>x.locked).length;
+        const slip=travelAxisSideslip(s)*DEG;
+        const yawAccel=(s.dynamicYawRate-previousYaw)/dt;
+        previousYaw=s.dynamicYawRate;
+        assert.ok([slip,yawAccel,s.speed,s.heading].every(Number.isFinite));
+        if(t>=engage&&t<release){
+          if(firstRearLock===null&&locked>0)firstRearLock=t-engage;
+          if(firstBothRearLocked===null&&rear.length===2&&locked===2)firstBothRearLocked=t-engage;
+          if(locked>0)lockedDuration+=dt;
+          peakAuthority=Math.max(peakAuthority,p.breakawayAuthority||0);
+        }
+        if(t>=engage&&firstSlip10===null&&slip>=10)firstSlip10=t-engage;
+        if(t>=engage&&firstSlip20===null&&slip>=20)firstSlip20=t-engage;
+        peakSlip=Math.max(peakSlip,slip);peakYaw=Math.max(peakYaw,Math.abs(s.dynamicYawRate)*DEG);
+        if(atRelease===null&&t>=release)atRelease={slip,yaw:s.dynamicYawRate*DEG,speedKmh:s.speed*3.6};
+        if(t>=.25&&t<=1.5&&i%Math.max(1,Math.round(frameRate*.05))===0){
+          samples.push({t:+t.toFixed(3),bodyKmh:+(bodyRelativeLongitudinalSpeed(s)*3.6).toFixed(2),
+            slip:+slip.toFixed(2),rack:+(s.currentSteerAngle*DEG).toFixed(2),
+            yaw:+(s.dynamicYawRate*DEG).toFixed(2),actualYawAccel:+(yawAccel*DEG).toFixed(2),
+            physicalYawAccel:+((p.predictedYawAccel||0)*DEG).toFixed(2),
+            authority:p.breakawayAuthority||0,recovery:p.recoveryAuthority||0,
+            frontMoment:w.filter(x=>x.front).reduce((v,x)=>v+x.yawMomentNm,0),
+            rearMoment:rear.reduce((v,x)=>v+x.yawMomentNm,0),
+            wheels:w.map(x=>({front:x.front,side:x.side,locked:x.locked,omega:x.wheelOmega,
+              load:x.normalLoadN,patchLong:x.longitudinalSpeed,patchLat:x.lateralSpeed,
+              slipAngle:x.slipAngle,slipRatio:x.slipRatio,util:x.utilization,
+              fx:x.fxWheel,fy:x.fyWheel,moment:x.yawMomentNm}))});
+        }
+      }
+      rows.push({pulse,firstRearLock,firstBothRearLocked,firstSlip10,firstSlip20,lockedDuration,
+        peakSlip,peakYaw,peakAuthority,atRelease,samples});
+    }
+    console.log('HANDBRAKE_INIT_PROBE '+JSON.stringify({id,frameRate,kmh,sign,rows}));
+  }
+}
+// Straight handbrake must not create an intentional rotation.
+for(const id of ids)for(const frameRate of [60,120,280]){
+  const sim=buildRuntime(id,{initialSpeed:60/3.6,surface:'asphalt-dry',actualRenderContacts:true,
+    steer:()=>0,handbrake:t=>t>=.35&&t<1.15,accelerate:()=>false});
+  let peakYaw=0,peakSlip=0,locked=false;
+  for(let i=0;i<frameRate*2;i++){
+    const s=sim.step(1/frameRate);
+    peakYaw=Math.max(peakYaw,Math.abs(s.dynamicYawRate)*DEG);
+    peakSlip=Math.max(peakSlip,travelAxisSideslip(s)*DEG);
+    locked||=(sim.diagnostics().wheels||[]).some(w=>!w.front&&w.locked);
+  }
+  assert.ok(peakYaw<.1&&peakSlip<.1,'straight handbrake produced yaw '+id);
+  console.log('HANDBRAKE_STRAIGHT_PROBE '+JSON.stringify({id,frameRate,peakYaw,peakSlip,locked}));
+}
