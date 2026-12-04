@@ -58,7 +58,9 @@ function buildRuntime(id,scenario){
   const VEHICLE=system.physics;
   let state={...initialState(scenario.initialSpeed),...scenario.initialState};
   let time=0,lastEnvelopeSpeed=0;
-  const contacts=scenario.actualRenderContacts?contactsFor(id).map(c=>id==='countach_80'?{...c,localX:(c.side==='left'?-1:1)*(c.front?.86:.91)}:c):scenario.profileContacts?VEHICLE.axles.flatMap((a,i)=>['left','right'].map(side=>({
+  const contacts=scenario.cgParityContacts?contactsFor(id).map(c=>({...c,
+    localX:(c.side==='left'?-1:1)*VEHICLE.axles[c.axleIndex].trackWidth*.5,
+    localZ:VEHICLE.axles[c.axleIndex].positionM})):scenario.actualRenderContacts?contactsFor(id).map(c=>id==='countach_80'?{...c,localX:(c.side==='left'?-1:1)*(c.front?.86:.91)}:c):scenario.profileContacts?VEHICLE.axles.flatMap((a,i)=>['left','right'].map(side=>({
     axleIndex:i,front:a.positionM>=0,side,localX:(side==='left'?-1:1)*a.trackWidth/2,
     localZ:a.positionM,contact:true,contactFactor:1
   }))):contactsFor(id);
@@ -378,8 +380,9 @@ for(const id of ids)for(const frameRate of [60,120,280]){
 }
 
 
-// R7e: isolate CG/axle geometry, using identical commands, time steps,
-// tire profiles, friction and initial state. No runtime behavior changes.
+// R7f: replay the R7e comparison using the production CG geometry path.
+// Both physical inputs now resolve to the same axle coordinates; render
+// anchors still own support and road-surface sampling.
 // The actual render-probe anchors are from vehicle-visuals.js, NOT CG-relative
 // axle coordinates. Compare to the existing authored chassis profile, not an
 // invented J-turn torque or reduced tire grip.
@@ -390,7 +393,7 @@ for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]
       const reverse=mode==='reverse-coast';
       const scenario={
         initialSpeed:(reverse?-1:1)*36/3.6,surface:'asphalt-dry',
-        profileContacts:geometry==='profile',actualRenderContacts:geometry==='render',
+        profileContacts:false,actualRenderContacts:geometry==='render',cgParityContacts:geometry==='profile',
         steer:t=>t>=.25&&t<1.65?sign:0,
         handbrake:()=>false,accelerate:()=>false
       };
@@ -406,6 +409,12 @@ for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]
         const slip=travelAxisSideslip(s)*DEG;
         const body=bodyRelativeLongitudinalSpeed(s);
         const diag=sim.diagnostics();
+        assert.equal(diag.contactGeometry,'profile-cg');
+        for(const w of diag.wheels||[]){
+          const a=sim.VEHICLE.axles[w.axleIndex];
+          assert.ok(Math.abs(w.localZ-a.positionM)<1e-12);
+          assert.ok(Math.abs(w.localX-(w.side==='left'?-1:1)*a.trackWidth*.5)<1e-12);
+        }
         const front=(diag.wheels||[]).filter(w=>w.front);
         const rear=(diag.wheels||[]).filter(w=>!w.front);
         const mf=front.reduce((sum,w)=>sum+w.yawMomentNm,0);
@@ -430,6 +439,17 @@ for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]
       results.push({geometry,peakRotation,peakYaw,peakSlip,first90,first150,firstForwardAligned,
         peakFrontMoment,peakRearMoment,finalBodyKmh:bodyRelativeLongitudinalSpeed(sim.state)*3.6,samples});
     }
-    console.log('CG_GEOMETRY_AB_PROBE '+JSON.stringify({id,frameRate,sign,mode,results}));
+    const [render,profile]=results;
+    for(const field of ['peakRotation','peakYaw','peakSlip','finalBodyKmh']){
+      assert.ok(Math.abs(render[field]-profile[field])<1e-6,
+        `CG geometry parity ${id} ${frameRate} ${sign} ${mode} ${field}: ${render[field]} vs ${profile[field]}`);
+    }
+    if(mode==='reverse-coast'){
+      assert.ok(render.first150!==null&&render.firstForwardAligned!==null,
+        'R7e demonstrated reverse-to-forward recovery must remain reproducible '+id);
+    }else{
+      assert.ok(render.peakSlip<6,'ordinary forward control developed excessive sideslip '+id);
+    }
+    console.log('CG_GEOMETRY_RUNTIME_PROBE '+JSON.stringify({id,frameRate,sign,mode,results}));
   }
 }

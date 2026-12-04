@@ -54,3 +54,5 @@ await import('./qa-issue16-surface-friction-r5s.mjs');
 await import('./qa-issue16-surface-budget-r5s2.mjs');
 await import('./qa-issue16-pitch-r5b1.mjs');
 await import('./qa-issue16-recovery-r5b2a.mjs');
+
+await import('./qa-issue16-cg-geometry-r7f.mjs');

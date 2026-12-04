@@ -553,6 +553,7 @@ export function createDrivingRuntime({
       vehicleId:getVehicleId?.()||'unknown',vehicle:runtimeVehicle,contacts:vehiclePresentation?.wheelContacts||[],speed,heading,velocityHeading,
       yawRate:dynamicYawRate,centerSteerAngle:steerAngle,longitudinalAccel,lateralAccel:physicalSignedLatAccel,
       momentumRepresentationRebased:normalizedMomentum.rebased,
+      contactGeometryFromProfile:true,
       requestedDriveAccel:appliedBodyDriveAccelRaw,requestedBrakeAccel:brakeForce.acceleration,
       longitudinalLoadTransferAccel:appliedBodyDriveAccel+brakeForce.acceleration,
       lateralLoadTransferFromTireForces:true,

@@ -187,6 +187,20 @@ export function effectiveServiceBrakeShares(
   return result;
 }
 
+// R7f: render probes carry support and surface identity, but their mesh-local
+// offsets are not the chassis centre-of-gravity frame. In the explicitly
+// enabled two-axle passenger model, use the same physical axle coordinates
+// and track widths as the load-transfer and Ackermann models.
+export function physicalContactCoordinates({contact,axle,side,profileGeometry=false}={}){
+  const renderX=finite(contact?.localX);
+  const renderZ=finite(contact?.localZ,axle?.positionM||0);
+  if(!profileGeometry)return {localX:renderX,localZ:renderZ};
+  return {
+    localX:(side==='left'?-1:1)*Math.max(.5,finite(axle?.trackWidth,1.55))*.5,
+    localZ:finite(axle?.positionM,renderZ)
+  };
+}
+
 function contactSteerAngle({contact,axle,geometry}={}){
   const steerFactor=finite(axle?.steerFactor,0);
   if(Math.abs(steerFactor)<1e-8)return 0;
@@ -515,6 +529,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     // R5b1: use signed body-Z contact forces, including rear handbrake
     // and the longitudinal projection of lateral tire forces. A demand
     // exceeding available friction must not create fictitious pitch.
+    const profileContactGeometry=passengerLoadModel&&input?.contactGeometryFromProfile===true;
     const useMeasuredLongitudinal=passengerLoadModel&&input?.longitudinalLoadTransferFromTireForces===true;
     const longitudinalLoadTransferAccel=clamp(
       useMeasuredLongitudinal?measuredLongitudinalAccel:prescribedLongitudinalAccel,
@@ -565,8 +580,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
         );
         const axle=axles[axleIndex];
         const side=contact?.side||(finite(contact?.localX)<0?'left':'right');
-        const localX=finite(contact?.localX);
-        const localZ=finite(contact?.localZ,axle?.positionM||0);
+        const {localX,localZ}=physicalContactCoordinates({contact,axle,side,profileGeometry:profileContactGeometry});
         const steerAngle=contactSteerAngle({contact:{...contact,side},axle,geometry});
         const patch=contactPatchVelocity({
           bodyVx:body.vx,
@@ -626,8 +640,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       const axleIndex=clamp(Math.trunc(finite(contact.axleIndex,contact.front?0:Math.min(1,axles.length-1))),0,axles.length-1);
       const axle=axles[axleIndex];
       const side=contact.side||(finite(contact.localX)<0?'left':'right');
-      const localX=finite(contact.localX);
-      const localZ=finite(contact.localZ,axle?.positionM||0);
+      const {localX,localZ}=physicalContactCoordinates({contact,axle,side,profileGeometry:profileContactGeometry});
       const steerAngle=contactSteerAngle({contact:{...contact,side},axle,geometry});
       const patch=contactPatchVelocity({
         bodyVx:body.vx,
@@ -781,6 +794,7 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
       lateralLoadTransferAccel,
       lateralLoadTransferSource:useMeasuredLateral?'measured-tire-force':'prescribed',
       axleLoads:[...axleLoads],
+      contactGeometry:profileContactGeometry?'profile-cg':'provided-contact',
       centerSteerAngle:finite(input?.centerSteerAngle),
       ackermann:{...geometry},
       serviceBrakeShares:[...effectiveBrakeShares],
