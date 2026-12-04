@@ -58,7 +58,7 @@ function buildRuntime(id,scenario){
   const VEHICLE=system.physics;
   let state={...initialState(scenario.initialSpeed),...scenario.initialState};
   let time=0,lastEnvelopeSpeed=0;
-  const contacts=scenario.profileContacts?VEHICLE.axles.flatMap((a,i)=>['left','right'].map(side=>({
+  const contacts=scenario.actualRenderContacts?contactsFor(id).map(c=>id==='countach_80'?{...c,localX:(c.side==='left'?-1:1)*(c.front?.86:.91)}:c):scenario.profileContacts?VEHICLE.axles.flatMap((a,i)=>['left','right'].map(side=>({
     axleIndex:i,front:a.positionM>=0,side,localX:(side==='left'?-1:1)*a.trackWidth/2,
     localZ:a.positionM,contact:true,contactFactor:1
   }))):contactsFor(id);
@@ -375,4 +375,61 @@ for(const id of ids)for(const frameRate of [60,120,280]){
   const reverseCap=Number(sim.VEHICLE.reverseTopSpeedKmh)||36;
   assert.ok(sim.state.speed*3.6>reverseCap+1,'forward exit remained reverse-capped '+id);
   console.log('FORWARD_EXIT_REBASE_PROBE '+JSON.stringify({id,frameRate,speedKmh:sim.state.speed*3.6,maxAccel,reverseCap}));
+}
+
+
+// R7e: isolate CG/axle geometry, using identical commands, time steps,
+// tire profiles, friction and initial state. No runtime behavior changes.
+// The actual render-probe anchors are from vehicle-visuals.js, NOT CG-relative
+// axle coordinates. Compare to the existing authored chassis profile, not an
+// invented J-turn torque or reduced tire grip.
+for(const id of ids)for(const frameRate of [60,120,280])for(const sign of [-1,1]){
+  for(const mode of ['reverse-coast','forward-control']){
+    const results=[];
+    for(const geometry of ['render','profile']){
+      const reverse=mode==='reverse-coast';
+      const scenario={
+        initialSpeed:(reverse?-1:1)*36/3.6,surface:'asphalt-dry',
+        profileContacts:geometry==='profile',actualRenderContacts:geometry==='render',
+        steer:t=>t>=.25&&t<1.65?sign:0,
+        handbrake:()=>false,accelerate:()=>false
+      };
+      const sim=buildRuntime(id,scenario);
+      const initial=sim.state;
+      const startHeading=initial.heading;
+      let peakRotation=0,peakYaw=0,peakSlip=0,first90=null,first150=null,
+        firstForwardAligned=null,peakFrontMoment=0,peakRearMoment=0;
+      const samples=[];
+      for(let i=0;i<frameRate*3;i++){
+        const s=sim.step(1/frameRate);
+        const heading=Math.abs(s.heading-startHeading)*DEG;
+        const slip=travelAxisSideslip(s)*DEG;
+        const body=bodyRelativeLongitudinalSpeed(s);
+        const diag=sim.diagnostics();
+        const front=(diag.wheels||[]).filter(w=>w.front);
+        const rear=(diag.wheels||[]).filter(w=>!w.front);
+        const mf=front.reduce((sum,w)=>sum+w.yawMomentNm,0);
+        const mr=rear.reduce((sum,w)=>sum+w.yawMomentNm,0);
+        assert.ok([heading,slip,body,mf,mr,s.dynamicYawRate].every(Number.isFinite));
+        peakRotation=Math.max(peakRotation,heading);peakYaw=Math.max(peakYaw,Math.abs(s.dynamicYawRate)*DEG);
+        peakSlip=Math.max(peakSlip,slip);peakFrontMoment=Math.max(peakFrontMoment,Math.abs(mf));
+        peakRearMoment=Math.max(peakRearMoment,Math.abs(mr));
+        if(first90===null&&heading>=90)first90=sim.time;
+        if(first150===null&&heading>=150)first150=sim.time;
+        if(firstForwardAligned===null&&body>1&&slip<12)firstForwardAligned=sim.time;
+        if(i%Math.max(1,Math.round(frameRate*.125))===0){
+          samples.push({t:+sim.time.toFixed(3),heading:+heading.toFixed(2),
+            slip:+slip.toFixed(2),bodyKmh:+(body*3.6).toFixed(2),
+            yaw:+(s.dynamicYawRate*DEG).toFixed(2),
+            rack:+(s.currentSteerAngle*DEG).toFixed(2),
+            frontMoment:+mf.toFixed(1),rearMoment:+mr.toFixed(1),
+            frontAngles:front.map(w=>+(w.steerAngle*DEG).toFixed(2)),
+            frontZ:front.map(w=>w.localZ),rearZ:rear.map(w=>w.localZ)});
+        }
+      }
+      results.push({geometry,peakRotation,peakYaw,peakSlip,first90,first150,firstForwardAligned,
+        peakFrontMoment,peakRearMoment,finalBodyKmh:bodyRelativeLongitudinalSpeed(sim.state)*3.6,samples});
+    }
+    console.log('CG_GEOMETRY_AB_PROBE '+JSON.stringify({id,frameRate,sign,mode,results}));
+  }
 }
