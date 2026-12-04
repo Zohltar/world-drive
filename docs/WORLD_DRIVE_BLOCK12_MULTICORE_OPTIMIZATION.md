@@ -62,3 +62,5 @@ O2 reference `eb1058a94c15d48c65b607187b998860df355bfe`; Dev Integration 4693022
 Follow-up: the user's later reverse-drift concern narrows R6 acceptance to forward handling. Reverse-only R7a diagnosis is active; O2 remains isolated and pending its independent gate.
 
 Follow-up 2026-12-04: R7f.1 `36ab4eb4bbca03e647105da0bccf8d7cb1e44ae5` both exact-head QA PASS (47344383366, 47344383300); user confirms natural reverse J-turn snap-back/exit. Freeze the reverse-accepted runtime. Forward handling regression confirmation after shared CG geometry correction remains pending. O2 benchmark and Yungas clearance gate remains separate and is not satisfied by this handling acceptance. No dev/main movement; O3 remains pending.
+
+Forward regression follow-up 2026-12-04: user explicitly confirms forward handling remains good on R7f.1. Both driving directions HUMAN PASS; freeze the accepted physics. Independent O2 performance/imagery gate is now the remaining human acceptance before combined dev integration. Do not infer quantitative benchmark results or Yungas clearance from handling feedback.
