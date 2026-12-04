@@ -149,3 +149,25 @@ assert.doesNotMatch(main,/\blimitMomentumHeadingDelta\b/,'main still injects mom
 assert.match(base,/velocityHeading=advanceMomentumDirection\(\{/,'runtime does not delegate state evolution to momentum owner');
 
 console.log('CLEANUP B4 MOMENTUM-DIRECTION QA: PASS',{samples:25000,changedCases,maxError});
+
+
+// R7d equivalent signed-speed representation on the aligned forward exit.
+// Check true vector, body components and speed magnitude, not heading alone.
+for(const angle of [-7,-Math.PI,-.3,0,1.7,8]){
+  for(const beta of [-.09,0,.09]){
+    const before={speed:-9,heading:angle,velocityHeading:angle+Math.PI+beta};
+    const r=momentum.normalizeRecoveredForwardMomentum(before);
+    assert.equal(r.rebased,true);assert.equal(r.speed,9);
+    for(const fn of [Math.sin,Math.cos]){
+      assert.ok(Math.abs(r.speed*fn(r.velocityHeading)-before.speed*fn(before.velocityHeading))<1e-12);
+    }
+    assert.ok(Math.abs(momentum.bodyRelativeLongitudinalSpeed({...before,...r})-momentum.bodyRelativeLongitudinalSpeed(before))<1e-12);
+    assert.ok(Math.abs(momentum.bodyRelativeLateralSpeed({...before,...r})-momentum.bodyRelativeLateralSpeed(before))<1e-12);
+    assert.equal(momentum.normalizeRecoveredForwardMomentum({...before,...r}).rebased,false);
+  }
+}
+for(const beta of [0,.2,Math.PI/2,Math.PI-.11]){
+  assert.equal(momentum.normalizeRecoveredForwardMomentum({speed:-9,heading:0,velocityHeading:beta}).rebased,false);
+}
+assert.equal(momentum.normalizeRecoveredForwardMomentum({speed:-9,heading:0,velocityHeading:Math.PI,enabled:false}).rebased,false);
+console.log('ISSUE 16 R7d: equivalent momentum rebase invariants PASS');

@@ -355,3 +355,24 @@ for(const id of ids)for(const frameRate of [60,120,280]){
     console.log('JTURN_EXIT_PROBE '+JSON.stringify({id,frameRate,mode,driveStartedAt,first90,first150,firstBodyForward,firstAlignedForward,peakHeading,peakSlip,samples}));
   }
 }
+
+
+// R7d isolates the recovered forward exit from differences in initiation.
+// Starting at an exactly equivalent negative-speed/forward-motion state,
+// the actual runtime must propel forward past its reverse speed cap.
+for(const id of ids)for(const frameRate of [60,120,280]){
+  const sim=buildRuntime(id,{initialSpeed:-9,initialState:{heading:Math.PI,velocityHeading:0},
+    surface:'asphalt-dry',profileContacts:true,steer:()=>0,handbrake:()=>false,accelerate:()=>true,drive:()=>.8});
+  let maxAccel=0;
+  for(let i=0;i<frameRate*2;i++){
+    const s=sim.step(1/frameRate);
+    assert.ok(s.speed>0,'recovered forward travel retained reverse representation '+id);
+    assert.ok(bodyRelativeLongitudinalSpeed(s)>0,'rebase reversed physical travel '+id);
+    assert.ok(s.absZ<0,'rebase reversed world displacement '+id);
+    maxAccel=Math.max(maxAccel,Math.abs(s.longitudinalAccel));
+    assert.ok(Math.abs(s.longitudinalAccel)<30,'representation rebase created acceleration impulse '+id);
+  }
+  const reverseCap=Number(sim.VEHICLE.reverseTopSpeedKmh)||36;
+  assert.ok(sim.state.speed*3.6>reverseCap+1,'forward exit remained reverse-capped '+id);
+  console.log('FORWARD_EXIT_REBASE_PROBE '+JSON.stringify({id,frameRate,speedKmh:sim.state.speed*3.6,maxAccel,reverseCap}));
+}

@@ -19,6 +19,7 @@ import {
   bodyRelativeMomentumTargetHeading,
   bodyRelativeSteeringSpeed,
   resolveOpposingDriveMomentumCrossing,
+  normalizeRecoveredForwardMomentum,
   shouldCanonicalizeMomentumHeading,
   travelAxisSideslip
 } from './physics/momentum-direction.js';
@@ -262,6 +263,16 @@ export function createDrivingRuntime({
     const offroadSlipForce=offroadFrictionModel
       ?offroadSideslipFriction({speed,heading,velocityHeading,slideMu:offroadFrictionModel.slide,airborne:airborneNow})
       :{speedDecel:0,momentumYawRate:0,slideGate:0,sideslipRad:0};
+    // The previous reverse-origin representation may now describe aligned
+    // forward rolling. Rebase before torque, brake, speed-cap and acceleration
+    // calculations so the reverse limiter cannot cap the forward exit.
+    const normalizedMomentum=normalizeRecoveredForwardMomentum({
+      speed,heading,velocityHeading,
+      enabled:onPavement&&!airborneNow&&!hand&&
+        (VEHICLE.vehicleClass??'passenger')==='passenger'&&!(Number(VEHICLE.aeroDownforceClA)>0)
+    });
+    speed=normalizedMomentum.speed;
+    velocityHeading=normalizedMomentum.velocityHeading;
     const preDriveBodyLongitudinalSpeed=bodyRelativeLongitudinalSpeed({speed,heading,velocityHeading});
     const driveAxisProjection=bodyAxisDriveProjection({heading,velocityHeading});
     const driveThrottle=updateTransmission(dt,throttle,onPavement);
@@ -541,6 +552,7 @@ export function createDrivingRuntime({
     const physicalTireForces=physicsShadow.advance(dt,{
       vehicleId:getVehicleId?.()||'unknown',vehicle:runtimeVehicle,contacts:vehiclePresentation?.wheelContacts||[],speed,heading,velocityHeading,
       yawRate:dynamicYawRate,centerSteerAngle:steerAngle,longitudinalAccel,lateralAccel:physicalSignedLatAccel,
+      momentumRepresentationRebased:normalizedMomentum.rebased,
       requestedDriveAccel:appliedBodyDriveAccelRaw,requestedBrakeAccel:brakeForce.acceleration,
       longitudinalLoadTransferAccel:appliedBodyDriveAccel+brakeForce.acceleration,
       lateralLoadTransferFromTireForces:true,

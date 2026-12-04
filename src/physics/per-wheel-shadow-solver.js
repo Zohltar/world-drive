@@ -800,7 +800,12 @@ export function createPerWheelShadowSolver({hz=120,maxSubSteps=8}={}){
     const dt=Math.max(0,finite(frameDt,0));
     const discontinuityThreshold=Math.max(4,80*Math.min(.10,dt));
 
-    if(lastObservedSpeed!==null&&Math.abs(observedSpeed-lastObservedSpeed)>discontinuityThreshold){
+    // A declared equivalent sign/heading rebase is not a velocity jump.
+    // Still reset if the magnitude changed beyond the normal threshold.
+    const referenceSpeed=input?.momentumRepresentationRebased===true&&
+      lastObservedSpeed!==null&&lastObservedSpeed<0&&observedSpeed>=0
+      ?-lastObservedSpeed:lastObservedSpeed;
+    if(referenceSpeed!==null&&Math.abs(observedSpeed-referenceSpeed)>discontinuityThreshold){
       wheelState.clear();
       measuredLateralAccel=0;
       measuredLongitudinalAccel=0;

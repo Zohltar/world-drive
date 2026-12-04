@@ -189,3 +189,18 @@ export function advanceMomentumDirection({
   });
   return next;
 }
+
+
+// Issue 16 R7d: after a reverse-origin slide has recovered into forward
+// rolling, the negative scalar is only a redundant representation of the
+// same world velocity. Rebase BOTH fields, never the chassis orientation or
+// position. Do not switch sign around the sideways region.
+export function normalizeRecoveredForwardMomentum({speed=0,heading=0,velocityHeading=0,enabled=true}={}){
+  const v=finite(speed),vh=finite(velocityHeading);
+  if(!enabled||v>=-1.25||
+    bodyRelativeLongitudinalSpeed({speed:v,heading,velocityHeading:vh})<=1.2||
+    travelAxisSideslip({heading,velocityHeading:vh})>=.10){
+    return {speed:v,velocityHeading:vh,rebased:false};
+  }
+  return {speed:-v,velocityHeading:vh+Math.PI,rebased:true};
+}
